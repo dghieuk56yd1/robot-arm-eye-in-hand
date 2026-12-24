@@ -1,0 +1,3 @@
+ultralytics>=8.1
+lap>=0.5.12   # required by ultralytics ByteTrack
+numpy<2       # Humble cv_bridge is built against numpy 1.x

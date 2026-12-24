@@ -1,0 +1,44 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  ros2-humble:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    steps:
+      - uses: actions/checkout@v4
+      - name: rosdep install
+        shell: bash
+        run: |
+          apt-get update
+          rosdep update
+          rosdep install --from-paths ros2_ws/src --ignore-src -y --rosdistro humble
+      - name: colcon build
+        shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          cd ros2_ws && colcon build --event-handlers console_cohesion+
+      - name: unit tests (pure python)
+        shell: bash
+        run: |
+          apt-get install -y python3-pytest
+          cd ros2_ws/src
+          (cd arm_ibvs && python3 -m pytest -q test)
+          (cd arm_vision && python3 -m pytest -q test)
+      - name: xacro + launch files load
+        shell: bash
+        run: |
+          source ros2_ws/install/setup.bash
+          xacro ros2_ws/src/arm_description/urdf/arm.urdf.xacro > /tmp/arm.urdf
+          xacro ros2_ws/src/arm_description/urdf/arm.urdf.xacro use_mock_hardware:=true > /tmp/arm_mock.urdf
+          ros2 launch arm_bringup robot.launch.py --show-args
+          ros2 launch arm_moveit_config moveit.launch.py --show-args
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install platformio
+      - run: pio run -d firmware/esp32_arm_controller

@@ -1,0 +1,22 @@
+yolo_tracker:
+  ros__parameters:
+    # JPEG stream (~40 KB/frame): raw 640x480 images (~900 KB) lag badly over DDS
+    image_topic: /camera/image_raw/compressed
+    model: yolov8s.pt            # small: finds objects at odd angles better than n (~20 ms on GPU); n = faster
+    device: "0"                  # CUDA GPU (torch.cuda.is_available() == True); use cpu otherwise
+    imgsz: 640
+    conf: 0.15                   # low-score boxes go to ByteTrack (keeps the ID); new tracks still need 0.3
+    iou: 0.5
+    tracker: bytetrack_arm.yaml  # config/bytetrack_arm.yaml: keeps IDs through flicker
+    # COCO classes the arm may LOCK on (all classes are still detected and drawn); [""] = any
+    # a track first seen as one of these stays lockable if YOLO later calls it something else
+    # classes the arm may grasp; each one also needs a line under "objects" in arm_ibvs/config/ibvs.yaml
+    target_classes: ["bottle", "orange"]
+    # the gripper fingers, always at the same place in the 640x480 image (one was locked as a "cup")
+    ignore_boxes: [0.0, 380.0, 190.0, 480.0,  595.0, 435.0, 640.0, 480.0]
+    # direction a lying bottle points in, for the wrist roll: MobileSAM outlines it inside the YOLO box
+    axis_model: mobile_sam.pt    # downloaded once (40 MB); "" = off
+    axis_rate: 5.0               # measurements per second
+    lost_timeout: 2.0            # s without the locked ID before choosing a new target
+    publish_debug_image: true
+    draw_all: false              # true = also draw non-graspable classes (grey boxes)

@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<robot name="arm">
+  <group name="arm">
+    <chain base_link="base_link" tip_link="tool0"/>
+  </group>
+  <group name="gripper">
+    <joint name="gripper_joint"/>
+  </group>
+
+  <group_state name="home" group="arm">
+    <joint name="joint1" value="0"/>
+    <joint name="joint2" value="0"/>
+    <joint name="joint3" value="0"/>
+    <joint name="joint4" value="0"/>
+    <joint name="joint5" value="0"/>
+  </group_state>
+  <!-- keep J3/J5 >= 0.05 rad inside their limits, or MoveIt Servo halts (joint_limit_margin);
+       recorded with arm_teleop 2026-12-23: camera ~22 cm above the table, sees x ~ 18-32 cm (needs the re-mounted J3 horn) -->
+  <group_state name="search" group="arm">
+    <joint name="joint1" value="0"/>
+    <joint name="joint2" value="0"/>
+    <joint name="joint3" value="1.38"/>
+    <joint name="joint4" value="0"/>
+    <joint name="joint5" value="1.45"/>
+  </group_state>
+  <!-- recorded on the real arm with arm_teleop (2026-12-21) -->
+  <group_state name="place" group="arm">
+    <joint name="joint1" value="-1.339"/>
+    <joint name="joint2" value="0.639"/>
+    <joint name="joint3" value="0.827"/>
+    <joint name="joint4" value="0"/>
+    <joint name="joint5" value="1.346"/>
+  </group_state>
+  <group_state name="open" group="gripper"><joint name="gripper_joint" value="0"/></group_state>
+  <group_state name="close" group="gripper"><joint name="gripper_joint" value="1.0"/></group_state>
+
+  <end_effector name="hand" parent_link="link5" group="gripper" parent_group="arm"/>
+
+  <disable_collisions link1="base_link" link2="link1" reason="Adjacent"/>
+  <disable_collisions link1="base_link" link2="link2" reason="Never"/>
+  <disable_collisions link1="link1" link2="link2" reason="Adjacent"/>
+  <disable_collisions link1="link1" link2="link3" reason="Never"/>
+  <disable_collisions link1="link2" link2="link3" reason="Adjacent"/>
+  <disable_collisions link1="link3" link2="link4" reason="Adjacent"/>
+  <disable_collisions link1="link3" link2="link5" reason="Never"/>
+  <disable_collisions link1="link4" link2="link5" reason="Adjacent"/>
+  <disable_collisions link1="link4" link2="finger_link" reason="Never"/>
+  <disable_collisions link1="link5" link2="finger_link" reason="Adjacent"/>
+  <disable_collisions link1="camera_link" link2="link5" reason="Adjacent"/>
+  <disable_collisions link1="camera_link" link2="link4" reason="Never"/>
+  <disable_collisions link1="camera_link" link2="finger_link" reason="Never"/>
+</robot>

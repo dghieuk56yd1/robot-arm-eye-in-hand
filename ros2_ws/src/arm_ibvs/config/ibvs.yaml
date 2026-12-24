@@ -1,0 +1,55 @@
+ibvs_node:
+  ros__parameters:
+    arm_joints: [joint1, joint2, joint3, joint4, joint5]
+    locked_joints: [joint4]        # wrist roll stays fixed during IBVS
+    rate: 30.0
+    auto_start: true
+
+    gain: 0.5                      # lower = calmer close to the object (image Jacobian grows as 1/Z)
+    damping: 0.03
+    max_joint_vel: 0.4
+    jog_scale: 3.5                 # Servo filters and re-reads its own steps: the arm really moves at only ~1/4 of
+                                   # the asked speed (measured). Lower = slower and calmer: SPEED=2 ./scripts/ibvs.sh
+    target_offset_px: [85.7, 95.4] # object pixel (405, 335) - principal point, measured 2026-12-23 at pre-grasp
+                                   # (gripper 11 cm straight above the bottle, real arm)
+    grasp_back: 0.025              # m closer to the base than the taught point (was gripping the bottle neck).
+                                   # Try without editing: BACK=0.03 RIGHT=0.01 ./scripts/ibvs.sh
+    grasp_right: 0.0               # m to the right seen from the base (negative = left)
+    align_tol: 0.03
+    align_cycles: 10
+    depth_source: plane            # Z from arm kinematics + table plane (sonar was too noisy at a slant)
+    object_height: 0.02            # m: centre of the lying Probi bottle above the table
+    grasp_depth: 0.176             # Z of the target at pre-grasp (computed for pixel (405,335) at the measured
+                                   # pre-grasp pose; the sonar read 0.186 there). Sonar mode: use 0.186
+    depth_tol: 0.01
+    object_width_m: 0.06
+    range_max_age: 0.3
+    target_timeout: 0.7
+    lost_hold: 2.0                 # wait still this long for a lost target before searching again
+    limit_margin: 0.08             # rad: joint near a limit stops pushing into it (else Servo halts the arm)
+    blind_finish: 0.04             # lost within 4 cm of pre-grasp depth -> finish with the blind reach
+
+    reach_distance: 0.11           # blind move straight down the gripper axis: pre-grasp -> grasp (11 cm)
+    reach_speed: 0.04              # m/s peak on the way down (smooth start and stop)
+    use_wrist_roll: true           # joint4 turns the fingers up to ~25 deg to follow a lying bottle; WRIST=0 = off
+    jog_filter: 0.35               # 1 = none, lower = smoother but later IBVS motion
+    min_tool_z: 0.020              # m: REACH never takes the finger tips lower than this (kinematic height).
+                                   # The real shoulder sags: 2 deg = 8 mm lower. Try: MIN_Z=0.025 ./scripts/ibvs.sh
+    lift_distance: 0.08
+    lift_speed: 0.08               # m/s peak
+    goto_max_vel: 0.5              # rad/s peak, search/place moves (smooth start and stop)
+    goto_max_acc: 0.8              # rad/s^2 peak, lower = softer
+    pose_tol: 0.03
+    search_pose: [0.0, 0.0, 1.38, 0.0, 1.45]   # [J1..J5]; recorded with arm_teleop 2026-12-23
+    place_pose: [-1.339, 0.639, 0.827, 0.0, 1.346]   # recorded with arm_teleop 2026-12-21
+    sweep_amplitude: 0.8           # rad, base sweep while searching
+    sweep_speed: 0.25              # rad/s peak while looking for the object
+    # Settings per object class (YOLO name). height = centre above the table (m), grip = closing angle
+    # in degrees as found with "6 <deg>" in arm_cli; optional min_z, back, right (m).
+    # No grip = the gripper stays open for that object until it has been measured.
+    objects:
+      - "bottle height=0.02 grip=57"
+      - "orange height=0.03"
+    gripper_open: 0.0
+    gripper_closed: 1.0
+    gripper_wait: 1.0

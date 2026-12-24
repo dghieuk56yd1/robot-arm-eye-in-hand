@@ -1,0 +1,43 @@
+{
+  // Mở file này trong VS Code: File > Open Workspace from File...
+  // PlatformIO tự nhận thư mục "Firmware ESP32" là project (có platformio.ini).
+  "folders": [
+    { "name": "Repo", "path": "." },
+    { "name": "Firmware ESP32", "path": "firmware/esp32_arm_controller" }
+  ],
+  "settings": {
+    "files.exclude": { "**/__pycache__": true, "ros2_ws/build": true, "ros2_ws/install": true, "ros2_ws/log": true },
+    "python.analysis.extraPaths": ["/opt/ros/humble/lib/python3.10/site-packages"]
+  },
+  "extensions": {
+    "recommendations": [
+      "platformio.platformio-ide",
+      "ms-python.python",
+      "ms-vscode.cpptools",
+      "ms-iot.vscode-ros"
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "inputs": [
+      { "id": "port", "type": "pickString", "description": "Cổng ESP32",
+        "options": ["/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyACM0"], "default": "/dev/ttyUSB0" }
+    ],
+    "tasks": [
+      {
+        "label": "Arm: test servo + HC-SR04 (arm_cli)",
+        "type": "shell",
+        "command": "python3 tools/arm_cli.py ${input:port}",
+        "options": { "cwd": "${workspaceFolder:Repo}" },
+        "problemMatcher": []
+      },
+      {
+        "label": "ROS 2: colcon build",
+        "type": "shell",
+        "command": "source /opt/ros/humble/setup.bash && colcon build --symlink-install",
+        "options": { "cwd": "${workspaceFolder:Repo}/ros2_ws", "shell": { "executable": "/bin/bash" } },
+        "problemMatcher": ["$gcc"]
+      }
+    ]
+  }
+}

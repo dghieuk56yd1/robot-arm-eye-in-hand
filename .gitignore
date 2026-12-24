@@ -1,0 +1,11 @@
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+firmware/**/.pio/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pt
+runs/
+logs/
+*.pt.tmp

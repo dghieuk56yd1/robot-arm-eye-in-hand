@@ -1,0 +1,12 @@
+/**:
+  ros__parameters:
+    video_device: /dev/video4   # fallback; scripts/camera.sh resolves the wrist webcam by its stable by-id name
+    framerate: 30.0      # MJPEG 640x480 @30 Hz (YUYV only reached ~3 Hz: USB bandwidth)
+    image_width: 640
+    image_height: 480
+    pixel_format: mjpeg2rgb   # a few "No JPEG data found" warnings at start are harmless; PIX=yuyv2rgb to go back
+    camera_name: wrist_camera
+    frame_id: camera_optical_frame      # usb_cam (Humble) parameter name
+    # after `ros2 run camera_calibration cameracalibrator ...` copy the result here:
+    camera_info_url: package://arm_bringup/config/wrist_camera.yaml
+    io_method: mmap

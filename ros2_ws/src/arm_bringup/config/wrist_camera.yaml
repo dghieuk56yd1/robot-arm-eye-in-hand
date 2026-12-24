@@ -1,0 +1,21 @@
+# Wrist camera, calibrated with an 8x6 checkerboard (25 mm squares).
+image_width: 640
+image_height: 480
+camera_name: wrist_camera
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [764.21819, 0.0, 319.5, 0.0, 764.21819, 239.5, 0.0, 0.0, 1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [-0.321842, 0.15205, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [764.21819, 0.0, 319.5, 0.0, 0.0, 764.21819, 239.5, 0.0, 0.0, 0.0, 1.0, 0.0]

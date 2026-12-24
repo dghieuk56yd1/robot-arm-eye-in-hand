@@ -1,0 +1,261 @@
+"""YOLO + ByteTrack on the wrist camera.
+
+Publishes:
+  /vision/target        vision_msgs/Detection2D       locked target (id = ByteTrack id)
+  /vision/detections    vision_msgs/Detection2DArray  all tracked objects
+  /vision/debug_image/compressed  sensor_msgs/CompressedImage  annotated frame (JPEG)
+Service:
+  ~/reset_lock          std_srvs/Trigger              drop the current target
+"""
+import math
+import os
+import time
+
+import cv2
+import numpy as np
+import rclpy
+from cv_bridge import CvBridge
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CompressedImage, Image
+from std_srvs.srv import Trigger
+from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
+
+from arm_vision.shape import long_axis
+from arm_vision.target_selector import TargetSelector, Track, inside_ignored
+
+
+class YoloTrackerNode(Node):
+    def __init__(self):
+        super().__init__("yolo_tracker")
+        p = self.declare_parameter
+        p("image_topic", "/camera/image_raw/compressed")
+        p("model", "yolov8n.pt")
+        p("device", "cpu")
+        p("imgsz", 640)
+        p("conf", 0.4)
+        p("iou", 0.5)
+        p("tracker", "bytetrack.yaml")
+        p("target_classes", [""])
+        p("axis_model", "")       # "mobile_sam.pt": measure the direction the target lies in
+        p("axis_rate", 5.0)       # Hz
+        p("lost_timeout", 1.0)
+        p("ignore_boxes", [0.0])   # px areas x1,y1,x2,y2,... showing the robot itself
+        p("publish_debug_image", True)
+        p("draw_all", False)   # debug image: also draw classes the arm will not grasp (grey)
+        gp = lambda n: self.get_parameter(n).value  # noqa: E731
+
+        from ultralytics import YOLO  # heavy import, keep it local
+
+        self.model = YOLO(gp("model"))
+        # tracker: a bare file name found in this package's config/ (e.g. bytetrack_arm.yaml)
+        # is used from there; otherwise ultralytics looks it up itself (bytetrack.yaml)
+        self.tracker = gp("tracker")
+        if not os.path.isabs(self.tracker):
+            from ament_index_python.packages import get_package_share_directory
+            cand = os.path.join(get_package_share_directory("arm_vision"), "config", self.tracker)
+            if os.path.exists(cand):
+                self.tracker = cand
+        self.get_logger().info(f"tracker: {self.tracker}")
+        names = self.model.names  # {id: name}
+        wanted = [c for c in gp("target_classes") if c]
+        unknown = [c for c in wanted if c not in names.values()]
+        if unknown:
+            self.get_logger().warn(f"Classes not in model: {unknown}")
+        # detect/track everything (so the debug view shows what YOLO sees), lock only on `wanted`
+        self.wanted = set(wanted)
+
+        self.bridge = CvBridge()
+        self.selector = None
+        self.lost_timeout = gp("lost_timeout")
+        self.ignore = [float(v) for v in gp("ignore_boxes")]
+        self.debug = gp("publish_debug_image")
+        self.draw_all = gp("draw_all")
+
+        self.latest = None        # newest image; older ones are dropped (no queueing lag)
+        self.n_frames = 0
+        self.t_infer = 0.0
+        self.t_last_log = self.get_clock().now().nanoseconds * 1e-9
+
+        self.pub_target = self.create_publisher(Detection2D, "/vision/target", 10)
+        self.pub_dets = self.create_publisher(Detection2DArray, "/vision/detections", 10)
+        self.pub_dbg = self.create_publisher(CompressedImage, "/vision/debug_image/compressed", 1)
+        topic = gp("image_topic")
+        self.compressed = topic.endswith("/compressed")
+        self.create_subscription(CompressedImage if self.compressed else Image, topic,
+                                 self.on_image, qos_profile_sensor_data)
+        # direction of a lying bottle: MobileSAM outlines the object inside the YOLO box
+        self.sam = None
+        self.axis_period = 1.0 / max(gp("axis_rate"), 0.1)
+        self.axis_t = -1e9
+        self.last_axis = math.nan                  # only for the debug image
+        if gp("axis_model"):
+            try:
+                from ultralytics import SAM
+                self.sam = SAM(gp("axis_model"))
+                self.outline(np.zeros((480, 640, 3), np.uint8), [200, 150, 400, 300])   # load now, not mid-grasp
+            except Exception as exc:  # noqa: BLE001 - the arm works without it (no wrist roll)
+                self.sam = None
+                self.get_logger().warn(f"axis model not available, no wrist roll: {exc}")
+        self.create_timer(0.005, self.process)
+        self.create_service(Trigger, "~/reset_lock", self.on_reset)
+        # track id -> wanted class it was first seen as (YOLO may flip bottle <-> vase on one track)
+        self.track_cls = {}
+        self._dup_timer = self.create_timer(2.0, self.check_duplicate)
+        self.get_logger().info(f"YOLO model {gp('model')} ready, classes={wanted or 'all'}")
+
+    def check_duplicate(self):
+        self._dup_timer.cancel()
+        n = self.count_publishers("/vision/target")
+        if n > 1:
+            self.get_logger().error(
+                f"{n} publishers on /vision/target: another yolo_tracker is running. "
+                "Stop the other ./scripts/vision.sh, IDs and the arm control get mixed up.")
+
+    def on_reset(self, _req, res):
+        if self.selector:
+            self.selector.reset()
+        res.success = True
+        res.message = "target lock cleared"
+        return res
+
+    def outline(self, frame, box):
+        """Outline (Nx2 px) of the object inside `box` (x1, y1, x2, y2), empty if none."""
+        r = self.sam.predict(frame, bboxes=[box], imgsz=512, verbose=False,
+                             device=self.get_parameter("device").value)[0]
+        if r.masks is None or not len(r.masks.xy):
+            return []
+        return max(r.masks.xy, key=len)
+
+    def measure_axis(self, frame, target, now):
+        """Set target.axis (stays nan between measurements and for round objects)."""
+        if self.sam is None or now - self.axis_t < self.axis_period:
+            return
+        self.axis_t = now
+        box = [target.cx - target.w / 2, target.cy - target.h / 2,
+               target.cx + target.w / 2, target.cy + target.h / 2]
+        target.axis = self.last_axis = long_axis(self.outline(frame, box))
+
+    def on_image(self, msg):
+        self.latest = msg
+
+    def process(self):
+        msg, self.latest = self.latest, None
+        if msg is None:
+            return
+        t0 = time.perf_counter()
+        if self.compressed:
+            frame = cv2.imdecode(np.frombuffer(msg.data, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                return  # corrupt JPEG
+        else:
+            frame = self.bridge.imgmsg_to_cv2(msg, "bgr8")
+        h, w = frame.shape[:2]
+        if self.selector is None:
+            self.selector = TargetSelector(w, h, self.lost_timeout)
+
+        res = self.model.track(
+            frame, persist=True, tracker=self.tracker,
+            conf=self.get_parameter("conf").value, iou=self.get_parameter("iou").value,
+            imgsz=self.get_parameter("imgsz").value, device=self.get_parameter("device").value,
+            verbose=False)[0]
+
+        tracks = []
+        boxes = res.boxes
+        if boxes is not None and boxes.id is not None:
+            for xywh, tid, c, cls in zip(boxes.xywh.tolist(), boxes.id.int().tolist(),
+                                         boxes.conf.tolist(), boxes.cls.int().tolist()):
+                name = res.names[cls]
+                if self.wanted:
+                    if name in self.wanted:
+                        self.track_cls.setdefault(tid, name)
+                    elif tid in self.track_cls:
+                        name = self.track_cls[tid]  # same track, class flicker: keep it lockable
+                track = Track(tid, name, c, *xywh)
+                if not inside_ignored(track, self.ignore):
+                    tracks.append(track)
+            if len(self.track_cls) > 500:
+                live = {t.track_id for t in tracks}
+                self.track_cls = {k: v for k, v in self.track_cls.items() if k in live}
+
+        now = self.get_clock().now().nanoseconds * 1e-9
+        lockable = [t for t in tracks if not self.wanted or t.cls_name in self.wanted]
+        target = self.selector.update(lockable, now)
+        if target is not None:
+            self.measure_axis(frame, target, now)
+
+        arr = Detection2DArray(header=msg.header)
+        for t in tracks:
+            arr.detections.append(self._to_msg(t, msg.header))
+        self.pub_dets.publish(arr)
+        if target is not None:
+            self.pub_target.publish(self._to_msg(target, msg.header))
+
+        if self.debug:
+            self._publish_debug(frame, tracks, target, msg.header)
+
+        self.n_frames += 1
+        self.t_infer += time.perf_counter() - t0
+        if now - self.t_last_log > 3.0:
+            fps = self.n_frames / (now - self.t_last_log)
+            self.get_logger().info(
+                f"{fps:.1f} FPS, {1000 * self.t_infer / max(self.n_frames, 1):.0f} ms/frame, "
+                f"{len(tracks)} objects: {sorted({t.cls_name for t in tracks})}, "
+                f"target={target.cls_name + '#' + str(target.track_id) if target else None}")
+            self.n_frames, self.t_infer, self.t_last_log = 0, 0.0, now
+
+    @staticmethod
+    def _to_msg(t: Track, header) -> Detection2D:
+        d = Detection2D(header=header)
+        d.id = str(t.track_id)
+        d.bbox.center.position.x = float(t.cx)
+        d.bbox.center.position.y = float(t.cy)
+        d.bbox.center.theta = float(t.axis)
+        d.bbox.size_x = float(t.w)
+        d.bbox.size_y = float(t.h)
+        hyp = ObjectHypothesisWithPose()
+        hyp.hypothesis.class_id = t.cls_name
+        hyp.hypothesis.score = float(t.conf)
+        d.results.append(hyp)
+        return d
+
+    def _publish_debug(self, frame, tracks, target, header):
+        h, w = frame.shape[:2]
+        cv2.drawMarker(frame, (w // 2, h // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)
+        for t in tracks:
+            locked = target is not None and t.track_id == target.track_id
+            lockable = not self.wanted or t.cls_name in self.wanted
+            if not lockable and not self.draw_all:
+                continue
+            color = (0, 0, 255) if locked else ((0, 255, 0) if lockable else (160, 160, 160))
+            p1 = (int(t.cx - t.w / 2), int(t.cy - t.h / 2))
+            p2 = (int(t.cx + t.w / 2), int(t.cy + t.h / 2))
+            cv2.rectangle(frame, p1, p2, color, 2)
+            cv2.putText(frame, f"#{t.track_id} {t.cls_name} {t.conf:.2f}", (p1[0], p1[1] - 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+            if locked and self.sam is not None and math.isfinite(self.last_axis):   # direction it lies in
+                r = 0.4 * max(t.w, t.h)
+                dx, dy = r * math.cos(self.last_axis), r * math.sin(self.last_axis)
+                cv2.line(frame, (int(t.cx - dx), int(t.cy - dy)), (int(t.cx + dx), int(t.cy + dy)),
+                         (255, 200, 0), 2)
+            if locked:
+                cv2.line(frame, (w // 2, h // 2), (int(t.cx), int(t.cy)), color, 1)
+        ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if ok:
+            self.pub_dbg.publish(CompressedImage(header=header, format="jpeg", data=jpg.tobytes()))
+
+
+def main():
+    rclpy.init()
+    node = YoloTrackerNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

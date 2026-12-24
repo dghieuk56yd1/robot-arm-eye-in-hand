@@ -1,0 +1,9 @@
+# ByteTrack tuned for the wrist camera (~18 FPS, slow arm, small objects).
+# Defaults (ultralytics bytetrack.yaml): 0.25 / 0.1 / 0.25 / 30 / 0.8
+tracker_type: bytetrack
+track_high_thresh: 0.25   # boxes above this are matched first
+track_low_thresh: 0.1     # weak boxes (e.g. bottle lying down) still extend an existing track
+new_track_thresh: 0.3     # a new ID needs a confident box
+track_buffer: 90          # frames a lost track is kept (~5 s at 18 FPS) -> same ID when it reappears
+match_thresh: 0.9         # looser box matching when the arm/camera moves
+fuse_score: True

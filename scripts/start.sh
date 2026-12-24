@@ -1,0 +1,71 @@
+#!/bin/bash
+# Chạy toàn bộ hệ thống trong một cửa sổ:   ./scripts/start.sh
+# Log của từng phần nằm trong thư mục logs/.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+mkdir -p logs
+PIDS=()
+run() {  # run <tên> <lệnh...> : chạy nền, ghi log
+  local name=$1; shift
+  setsid "$@" > "logs/$name.log" 2>&1 < /dev/null &
+  PIDS+=($!)
+}
+wait_for() {  # wait_for <tên> <chuỗi trong log> <giây> <gợi ý khi lỗi>
+  printf "  %-10s" "$1"
+  for ((i = 0; i < $3 * 2; i++)); do
+    if grep -q -E "$2" "logs/$1.log"; then echo "OK"; return 0; fi
+    kill -0 "${PIDS[-1]}" 2>/dev/null || break
+    sleep 0.5
+  done
+  echo "LỖI"; grep -E "^!!|ERROR|Error" "logs/$1.log" | tail -5; echo "  -> $4 (xem logs/$1.log)"
+  exit 1
+}
+stop_all() {
+  trap - EXIT INT TERM
+  echo; echo "Đang tắt..."
+  for ((k = ${#PIDS[@]} - 1; k >= 0; k--)); do kill -INT -- "-${PIDS[k]}" 2>/dev/null; done
+  sleep 3
+  for p in "${PIDS[@]}"; do kill -KILL -- "-$p" 2>/dev/null; done
+  echo "Đã tắt. Tay giữ nguyên tư thế: đỡ tay trước khi rút nguồn."
+}
+trap stop_all EXIT
+trap 'exit 130' INT TERM
+
+echo "Đỡ tay robot khi khởi động. Đang bật:"
+run robot ./scripts/robot_real.sh
+wait_for robot "activated.*gripper_controller" 40 "kiểm tra cáp USB và nguồn ESP32"
+run moveit ./scripts/moveit.sh
+wait_for moveit "You can start planning now" 60 "chạy lại ./scripts/build.sh"
+if [ -z "$NO_CAMERA" ]; then
+  run camera ./scripts/camera.sh
+  wait_for camera "Timer triggering" 20 "kiểm tra cáp USB camera"
+  run vision ./scripts/vision.sh
+  wait_for vision "YOLO model .* ready" 90 "chạy lại ./scripts/install_yolo.sh"
+  run view ./scripts/view_camera.sh yolo
+fi
+
+ibvs() {  # chạy ở cửa sổ này; Ctrl+C dừng gắp và quay lại menu
+  trap : INT
+  ./scripts/ibvs.sh 2>&1 | tee logs/ibvs.log
+  trap 'exit 130' INT
+}
+home() {
+  ( source scripts/_env.sh
+    ros2 topic pub --once /arm_controller/joint_trajectory trajectory_msgs/msg/JointTrajectory \
+      "{joint_names: [joint1, joint2, joint3, joint4, joint5], points: [{positions: [0,0,0,0,0], velocities: [0,0,0,0,0], time_from_start: {sec: 6}}]}" ) > /dev/null 2>&1
+  sleep 6.5
+}
+while true; do
+  echo
+  echo "=== Robot sẵn sàng ==="
+  echo "  1  Gắp vật (Ctrl+C để dừng)"
+  echo "  2  Chạy thử, kẹp không đóng (Ctrl+C để dừng)"
+  echo "  3  Về tư thế home"
+  echo "  4  Về home rồi tắt"
+  read -r -p "Chọn: " c || exit 0
+  case "$c" in
+    1) ibvs ;;
+    2) NO_GRIP=1 ibvs ;;
+    3) home ;;
+    4) home; exit 0 ;;
+  esac
+done
