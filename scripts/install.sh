@@ -39,6 +39,8 @@ python3 -m pip install --user platformio
 sudo usermod -aG dialout,video "$USER"
 [ -f /etc/udev/rules.d/99-platformio-udev.rules ] || \
   sudo curl -fsSL https://raw.githubusercontent.com/platformio/platformio-core/develop/platformio/assets/system/99-platformio-udev.rules -o /etc/udev/rules.d/99-platformio-udev.rules
+# brltty (màn hình chữ nổi) chiếm cổng USB của ESP32 (CH340/CP210x): không hiện /dev/ttyUSB0
+if dpkg -s brltty 2>/dev/null | grep -q "^Status: install ok installed"; then sudo apt-get remove -y brltty; fi
 sudo udevadm control --reload-rules && sudo udevadm trigger
 
 echo "=== 6/6 Build ==="
