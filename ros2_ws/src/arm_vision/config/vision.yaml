@@ -3,7 +3,7 @@ yolo_tracker:
     # JPEG stream (~40 KB/frame): raw 640x480 images (~900 KB) lag badly over DDS
     image_topic: /camera/image_raw/compressed
     model: yolov8s.pt            # small: finds objects at odd angles better than n (~20 ms on GPU); n = faster
-    device: "0"                  # CUDA GPU (torch.cuda.is_available() == True); use cpu otherwise
+    device: "auto"               # NVIDIA GPU if there is one, else CPU; or force "0" / "cpu"
     imgsz: 640
     conf: 0.15                   # low-score boxes go to ByteTrack (keeps the ID); new tracks still need 0.3
     iou: 0.5

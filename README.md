@@ -8,7 +8,7 @@ ROS 2 Humble · MoveIt 2 + MoveIt Servo · YOLOv8 + ByteTrack · Image-Based Vis
 
 ## 1. Cài đặt (một lần)
 
-Cần: **Ubuntu 22.04**, khoảng 15 GB trống, có Internet. Card NVIDIA giúp nhận dạng nhanh hơn (không có thì sửa `device: "cpu"` trong `ros2_ws/src/arm_vision/config/vision.yaml`).
+Cần: **Ubuntu 22.04**, khoảng 15 GB trống, có Internet. Có card NVIDIA thì nhận dạng nhanh hơn (cài driver trước: `sudo ubuntu-drivers install` rồi khởi động lại), không có vẫn chạy được bằng CPU.
 
 ```bash
 sudo apt install -y git
@@ -42,7 +42,7 @@ Cắm thêm USB camera cổ tay vào laptop.
 
 ## 3. Chạy
 
-**Lần đầu:** nạp firmware cho ESP32.
+**Chỉ khi thay ESP32 mới hoặc calibrate lại servo:** nạp firmware. Robot giao kèm đã nạp sẵn.
 ```bash
 ./scripts/flash.sh
 ```

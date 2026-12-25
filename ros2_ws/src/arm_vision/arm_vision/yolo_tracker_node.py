@@ -47,6 +47,11 @@ class YoloTrackerNode(Node):
 
         from ultralytics import YOLO  # heavy import, keep it local
 
+        self.device = gp("device")
+        if self.device == "auto":
+            import torch
+            self.device = "0" if torch.cuda.is_available() else "cpu"
+        self.get_logger().info(f"running on {'GPU' if self.device != 'cpu' else 'CPU (slower)'}")
         self.model = YOLO(gp("model"))
         # tracker: a bare file name found in this package's config/ (e.g. bytetrack_arm.yaml)
         # is used from there; otherwise ultralytics looks it up itself (bytetrack.yaml)
@@ -122,7 +127,7 @@ class YoloTrackerNode(Node):
     def outline(self, frame, box):
         """Outline (Nx2 px) of the object inside `box` (x1, y1, x2, y2), empty if none."""
         r = self.sam.predict(frame, bboxes=[box], imgsz=512, verbose=False,
-                             device=self.get_parameter("device").value)[0]
+                             device=self.device)[0]
         if r.masks is None or not len(r.masks.xy):
             return []
         return max(r.masks.xy, key=len)
@@ -157,7 +162,7 @@ class YoloTrackerNode(Node):
         res = self.model.track(
             frame, persist=True, tracker=self.tracker,
             conf=self.get_parameter("conf").value, iou=self.get_parameter("iou").value,
-            imgsz=self.get_parameter("imgsz").value, device=self.get_parameter("device").value,
+            imgsz=self.get_parameter("imgsz").value, device=self.device,
             verbose=False)[0]
 
         tracks = []
