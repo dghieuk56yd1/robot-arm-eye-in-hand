@@ -21,9 +21,11 @@
   <xacro:property name="base_h"   value="0.060"/>
   <xacro:property name="base_r"   value="0.060"/>
   <xacro:property name="shoulder_h" value="0.0325"/>
+  <!-- J1 axis -> shoulder axis, forward. The STL says 0.0139; kept 0 until measured on the real arm -->
+  <xacro:property name="shoulder_x" value="0.0"/>
   <xacro:property name="upper_l"  value="0.120"/>  <!-- a2: shoulder -> elbow (measured 12 cm; paper 112.5) -->
   <xacro:property name="roll_off" value="0.040"/>  <!-- elbow -> wrist roll servo (visual only) -->
-  <xacro:property name="fore_l"   value="0.130"/>  <!-- elbow axis -> wrist pitch axis (measured 13 cm) -->
+  <xacro:property name="fore_l"   value="0.130"/>  <!-- elbow axis -> wrist pitch axis (measured 13 cm; the STL parts give ~0.121: measure again) -->
   <xacro:property name="hand_l"   value="0.040"/>  <!-- visual only -->
   <xacro:property name="tool_l"   value="0.100"/>  <!-- wrist pitch axis -> between the finger tips (measured 10 cm) -->
   <!-- measured: shoulder->elbow 120, elbow->J5 130, J5->finger tips 100 mm (reach 350); table -> shoulder axis 92.5 mm (= paper) -->
@@ -62,6 +64,13 @@
   </xacro:macro>
   <xacro:macro name="vcyl" params="xyz r l mat rpy:='0 0 0'">
     <visual><origin xyz="${xyz}" rpy="${rpy}"/><geometry><cylinder radius="${r}" length="${l}"/></geometry><material name="${mat}"/></visual>
+  </xacro:macro>
+
+  <!-- printed part from meshes/<file>.stl (millimetres) -->
+  <xacro:macro name="part" params="file xyz mat rpy:='0 0 0'">
+    <visual><origin xyz="${xyz}" rpy="${rpy}"/>
+      <geometry><mesh filename="package://arm_description/meshes/${file}.stl" scale="0.001 0.001 0.001"/></geometry>
+      <material name="${mat}"/></visual>
   </xacro:macro>
 
   <!-- link with detailed visuals (block) + simple collision cylinder -->
@@ -106,53 +115,49 @@
     <parent link="world"/><child link="base_link"/>
   </joint>
 
-  <!-- Visuals approximate the real printed arm (paper Fig. 2/3 + photos). Replace with STL meshes later. -->
+  <!-- Visuals = the printed parts (STL) + boxes for the servos and the green camera plate.
+       Only the looks: joints, lengths and collision shapes do not depend on the meshes.
+       Side of each part as on the real arm: servos on +y, upper arm on -y, camera on -x. -->
   <xacro:arm_link name="base_link" length="${base_h}" radius="${base_r}" mass="0.3">
     <visuals>
-      <xacro:vcyl xyz="0 0 0.0225" r="0.065" l="0.045" mat="black"/>
-      <xacro:vcyl xyz="0 0 0.0525" r="0.058" l="0.015" mat="dark"/>
+      <xacro:part file="base" xyz="0.0410 -0.0930 -0.0361" rpy="${pi/2} 0 ${pi}" mat="black"/>
     </visuals>
   </xacro:arm_link>
   <xacro:arm_link name="link1" length="${shoulder_h}" radius="${link_r*1.5}" mass="${0.04 + m_mg996r}">
     <visuals>
-      <xacro:vbox xyz="0 0 0.006" size="0.05 0.075 0.012" mat="black"/>
-      <xacro:vbox xyz="0 0.032 0.026" size="0.045 0.008 0.045" mat="black"/>
-      <xacro:vbox xyz="0 -0.032 0.026" size="0.045 0.008 0.045" mat="black"/>
-      <xacro:vbox xyz="0 0 0.026" size="0.040 0.020 0.038" mat="dark"/>
+      <xacro:part file="waist" xyz="0 0 ${shoulder_h - 0.0403}" rpy="${pi/2} 0 ${-pi/2}" mat="black"/>
+      <xacro:vbox xyz="0.0067 0.026 ${shoulder_h - 0.0073}" rpy="0 ${pi/4} 0" size="0.020 0.036 0.041" mat="dark"/>
     </visuals>
   </xacro:arm_link>
   <xacro:arm_link name="link2" length="${upper_l}" radius="${link_r}" mass="${0.04 + m_mg996r}">
     <visuals>
-      <xacro:vbox xyz="0 0 ${upper_l/2}" size="0.030 0.026 ${upper_l}" mat="white"/>
-      <xacro:vcyl xyz="0 0 0" rpy="${pi/2} 0 0" r="0.025" l="0.034" mat="white"/>
-      <xacro:vcyl xyz="0 0 ${upper_l}" rpy="${pi/2} 0 0" r="0.024" l="0.034" mat="white"/>
-      <xacro:vcyl xyz="0 0.019 ${upper_l}" rpy="${pi/2} 0 0" r="0.011" l="0.006" mat="orange"/>
-      <xacro:vbox xyz="0 -0.020 ${upper_l}" size="0.040 0.012 0.020" mat="black"/>
+      <xacro:part file="upper_arm" xyz="0 0.001 ${upper_l}" rpy="${-pi/2} 0 ${pi}" mat="white"/>
+      <xacro:vcyl xyz="0 0.0025 0" rpy="${pi/2} 0 0" r="0.010" l="0.004" mat="silver"/>
+      <xacro:vcyl xyz="0 0.0025 ${upper_l}" rpy="${pi/2} 0 0" r="0.010" l="0.004" mat="silver"/>
     </visuals>
   </xacro:arm_link>
   <xacro:arm_link name="link3" length="${roll_off}" radius="${link_r}" mass="${0.02 + m_mg90s}">
     <visuals>
-      <xacro:vbox xyz="0 0 ${roll_off/2}" size="0.034 0.034 ${roll_off}" mat="white"/>
-      <xacro:vbox xyz="0.0175 0 ${roll_off/2}" size="0.002 0.016 0.016" mat="black"/>
+      <xacro:part file="forearm" xyz="0 0.006 0.0347" rpy="${pi/2} 0 ${pi}" mat="white"/>
+      <xacro:vbox xyz="0 0.026 0.0102" size="0.020 0.036 0.041" mat="dark"/>
     </visuals>
   </xacro:arm_link>
   <xacro:arm_link name="link4" length="${fore_l - roll_off}" radius="${link_r}" mass="${0.03 + m_mg90s}">
     <visuals>
-      <xacro:vbox xyz="0 0 ${(fore_l - roll_off)/2 - 0.008}" size="0.030 0.030 ${fore_l - roll_off - 0.016}" mat="white"/>
-      <xacro:vcyl xyz="0 0 ${fore_l - roll_off}" rpy="${pi/2} 0 0" r="0.017" l="0.040" mat="black"/>
+      <xacro:part file="wrist" xyz="0 0.012 ${fore_l - roll_off - 0.028}" rpy="${pi/2} 0 ${pi}" mat="white"/>
+      <!-- servo shaft + horn between forearm and wrist -->
+      <xacro:vcyl xyz="0.005 0.012 ${fore_l - roll_off - 0.034}" r="0.006" l="0.012" mat="silver"/>
+      <xacro:vbox xyz="0 0.015 ${fore_l - roll_off - 0.005}" size="0.012 0.028 0.023" mat="dark"/>
     </visuals>
   </xacro:arm_link>
   <xacro:arm_link name="link5" length="${hand_l}" radius="${link_r*0.8}" mass="${0.04 + m_mg90s}">
     <visuals>
-      <xacro:vbox xyz="0 0 0.016" size="0.012 0.040 0.032" mat="black"/>
-      <xacro:vbox xyz="0 0 0.036" size="0.030 0.062 0.010" mat="black"/>
-      <xacro:vcyl xyz="0.016 0.012 0.046" rpy="0 ${pi/2} 0" r="0.012" l="0.006" mat="black"/>
-      <xacro:vcyl xyz="0.016 -0.012 0.046" rpy="0 ${pi/2} 0" r="0.012" l="0.006" mat="black"/>
-      <!-- gripper MG90S: under the gripper plate, on the side opposite the camera -->
-      <xacro:vbox xyz="${-cam_side*0.016} 0 0.022" size="0.012 0.023 0.022" mat="red"/>
-      <xacro:vbox xyz="0 -0.018 0.066" size="0.006 0.010 0.042" mat="black"/>
-      <!-- camera + HC-SR04 mount (green, as on the real arm); position to be measured -->
+      <xacro:part file="gripper_base" xyz="-0.009 -0.0185 0.063" rpy="0 0 ${pi/2}" mat="black"/>
+      <!-- gripper MG90S, on the side opposite the camera -->
+      <xacro:vbox xyz="${-cam_side*0.002} 0.0084 0.038" size="0.022 0.023 0.012" mat="red"/>
+      <!-- camera + HC-SR04 plate (green) and its bracket on the wrist: position measured, no STL -->
       <xacro:vbox xyz="${cam_side*(us_x + cam_x)/2 + cam_side*0.005} 0 ${cam_z - 0.005}" size="${us_x - cam_x + 0.045} 0.052 0.010" mat="green"/>
+      <xacro:vbox xyz="${cam_side*0.022} -0.018 ${cam_z - 0.021}" size="0.026 0.012 0.024" mat="green"/>
       <xacro:vcyl xyz="${cam_side*us_x} 0.013 ${cam_z + 0.006}" r="0.008" l="0.012" mat="silver"/>
       <xacro:vcyl xyz="${cam_side*us_x} -0.013 ${cam_z + 0.006}" r="0.008" l="0.012" mat="silver"/>
       <xacro:vcyl xyz="${cam_side*cam_x} 0 ${cam_z + 0.005}" r="0.008" l="0.010" mat="black"/>
@@ -166,7 +171,7 @@
   </joint>
   <joint name="joint2" type="revolute">  <!-- shoulder -->
     <parent link="link1"/><child link="link2"/>
-    <origin xyz="0 0 ${shoulder_h}"/><axis xyz="0 1 0"/>
+    <origin xyz="${shoulder_x} 0 ${shoulder_h}"/><axis xyz="0 1 0"/>
     <limit lower="-1.620" upper="1.220" velocity="${vel}" effort="${eff_big}"/>  <!-- x1.133 after servo scale (2026-12-23) -->
   </joint>
   <joint name="joint3" type="revolute">  <!-- elbow -->
@@ -185,28 +190,71 @@
     <limit lower="-0.611" upper="1.571" velocity="${vel}" effort="${eff_small}"/>
   </joint>
 
-  <!-- gripper: one actuated finger (0 rad = open). Visual only, MoveIt does not plan it. -->
+  <!-- Gripper: one servo turns the right gear (gripper_joint, 0 rad = open), all other gripper joints
+       follow it ("mimic"), only for display. Geometry from the STL holes: gears 27 mm apart, arms 31 mm.
+       grip_open = angle between the open arms and the approach axis; chosen so that 70 deg closes the
+       jaws to ~34 mm (about the Probi bottle), not measured. -->
+  <xacro:property name="grip_open" value="${radians(110)}"/>
+  <xacro:property name="ga" value="${grip_open - pi/2}"/>
+  <xacro:property name="jt" value="0.4229"/>   <!-- jaw tilt: atan2(9, 20) mm between its two pivots -->
+  <xacro:macro name="small_mass" params="m">
+    <inertial><mass value="${m}"/><inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>
+  </xacro:macro>
+  <xacro:macro name="follower" params="name parent child xyz roll mult">
+    <joint name="${name}" type="revolute">
+      <parent link="${parent}"/><child link="${child}"/>
+      <origin xyz="${xyz}" rpy="${roll} 0 0"/><axis xyz="1 0 0"/>
+      <limit lower="-1.6" upper="1.6" velocity="3.0" effort="${eff_small}"/>
+      <mimic joint="gripper_joint" multiplier="${mult}"/>
+    </joint>
+  </xacro:macro>
+
   <link name="finger_link">
-    <visual>
-      <origin xyz="0 0 0.022"/>
-      <geometry><box size="0.006 0.010 0.044"/></geometry>
-      <material name="black"/>
-    </visual>
     <collision>
       <origin xyz="0 0 0.02"/>
       <geometry><box size="0.01 0.02 0.04"/></geometry>
     </collision>
     <inertial>
-      <mass value="0.02"/>
+      <mass value="0.01"/>
       <inertia ixx="1e-5" iyy="1e-5" izz="1e-5" ixy="0" ixz="0" iyz="0"/>
     </inertial>
   </link>
   <joint name="gripper_joint" type="revolute">
     <parent link="link5"/><child link="finger_link"/>
     <!-- J5 zero pose: fingers left/right (along y), so the finger opens about x -->
-    <origin xyz="0 0.015 ${hand_l}"/><axis xyz="1 0 0"/>
+    <origin xyz="0 0.0135 0.038"/><axis xyz="1 0 0"/>
     <limit lower="0.0" upper="1.23" velocity="3.0" effort="${eff_small}"/>
   </joint>
+  <link name="gear_right">
+    <xacro:part file="gear_right" xyz="-0.014 -0.0100 -0.0013" rpy="${pi} 0.130 ${-pi/2}" mat="black"/>
+    <xacro:small_mass m="0.003"/>
+  </link>
+  <joint name="gear_right_joint" type="fixed">
+    <parent link="finger_link"/><child link="gear_right"/><origin rpy="${-ga} 0 0"/>
+  </joint>
+  <link name="gear_left">
+    <xacro:part file="gear_left" xyz="-0.014 -0.0101 0" rpy="${pi} 0 ${-pi/2}" mat="black"/>
+    <xacro:small_mass m="0.003"/>
+  </link>
+  <xacro:follower name="gear_left_joint" parent="link5" child="gear_left" xyz="0 -0.0135 0.038" roll="${ga}" mult="-1"/>
+  <link name="bar_right">
+    <xacro:part file="grip_link" xyz="-0.014 0 0" rpy="0 0 ${pi/2}" mat="black"/><xacro:small_mass m="0.001"/>
+  </link>
+  <xacro:follower name="bar_right_joint" parent="link5" child="bar_right" xyz="0 0.0050 0.058" roll="${-ga}" mult="1"/>
+  <link name="bar_left">
+    <xacro:part file="grip_link" xyz="-0.014 0 0" rpy="${pi} 0 ${-pi/2}" mat="black"/><xacro:small_mass m="0.001"/>
+  </link>
+  <xacro:follower name="bar_left_joint" parent="link5" child="bar_left" xyz="0 -0.0050 0.058" roll="${ga}" mult="-1"/>
+  <link name="jaw_right">
+    <xacro:part file="jaw_right" xyz="-0.0055 ${-0.005*(cos(jt) - sin(jt))} ${-0.005*(cos(jt) + sin(jt))}" rpy="${pi - jt} 0 ${pi}" mat="black"/>
+    <xacro:small_mass m="0.005"/>
+  </link>
+  <xacro:follower name="jaw_right_joint" parent="gear_right" child="jaw_right" xyz="0 0.0307 0" roll="${ga}" mult="-1"/>
+  <link name="jaw_left">
+    <xacro:part file="jaw_left" xyz="-0.014 ${0.005*(cos(jt) - sin(jt))} ${-0.005*(cos(jt) + sin(jt))}" rpy="${pi - jt} 0 0" mat="black"/>
+    <xacro:small_mass m="0.005"/>
+  </link>
+  <xacro:follower name="jaw_left_joint" parent="gear_left" child="jaw_left" xyz="0 -0.0307 0" roll="${-ga}" mult="1"/>
 
   <!-- tool center point (between finger tips), z = approach direction -->
   <link name="tool0"/>
