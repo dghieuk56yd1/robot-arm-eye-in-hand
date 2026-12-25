@@ -10,6 +10,8 @@ ROS 2 Humble · MoveIt 2 + MoveIt Servo · YOLOv8 + ByteTrack · Image-Based Vis
 
 Cần: **Ubuntu 22.04**, khoảng 15 GB trống, có Internet. Có card NVIDIA thì nhận dạng nhanh hơn (cài driver trước: `sudo ubuntu-drivers install` rồi khởi động lại), không có vẫn chạy được bằng CPU.
 
+**Laptop không có card NVIDIA** (Vivobook…): cài và chạy y hệt, script tự chọn chế độ CPU (OpenVINO). Máy yếu sẽ tự tắt phần xoay cổ tay theo hướng chai: đặt chai thẳng theo hướng kẹp. Nếu tay lắc khi căn, chạy chậm lại: `SPEED=2 ./scripts/start.sh`. Nhớ cắm sạc.
+
 ```bash
 sudo apt install -y git
 git clone https://github.com/dghieuk56yd1/robot-arm-eye-in-hand.git

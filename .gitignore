@@ -9,3 +9,4 @@ __pycache__/
 runs/
 logs/
 *.pt.tmp
+*_openvino_model/

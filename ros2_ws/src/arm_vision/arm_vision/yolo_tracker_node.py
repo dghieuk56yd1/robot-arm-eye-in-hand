@@ -25,6 +25,9 @@ from arm_vision.shape import long_axis
 from arm_vision.target_selector import TargetSelector, Track, inside_ignored
 
 
+MAX_AXIS_TIME = 0.15   # s; a slower outline model (no GPU) is switched off
+
+
 class YoloTrackerNode(Node):
     def __init__(self):
         super().__init__("yolo_tracker")
@@ -52,7 +55,7 @@ class YoloTrackerNode(Node):
             import torch
             self.device = "0" if torch.cuda.is_available() else "cpu"
         self.get_logger().info(f"running on {'GPU' if self.device != 'cpu' else 'CPU (slower)'}")
-        self.model = YOLO(gp("model"))
+        self.model = self.load_model(YOLO, gp("model"))
         # tracker: a bare file name found in this package's config/ (e.g. bytetrack_arm.yaml)
         # is used from there; otherwise ultralytics looks it up itself (bytetrack.yaml)
         self.tracker = gp("tracker")
@@ -98,7 +101,15 @@ class YoloTrackerNode(Node):
             try:
                 from ultralytics import SAM
                 self.sam = SAM(gp("axis_model"))
-                self.outline(np.zeros((480, 640, 3), np.uint8), [200, 150, 400, 300])   # load now, not mid-grasp
+                blank, box = np.zeros((480, 640, 3), np.uint8), [200, 150, 400, 300]
+                self.outline(blank, box)   # load now, not mid-grasp
+                t0 = time.perf_counter()
+                self.outline(blank, box)
+                dt = time.perf_counter() - t0
+                if dt > MAX_AXIS_TIME:     # it would stall the tracking
+                    self.sam = None
+                    self.get_logger().warn(f"axis model too slow here ({dt * 1e3:.0f} ms), no wrist roll: "
+                                           "lay the bottle straight")
             except Exception as exc:  # noqa: BLE001 - the arm works without it (no wrist roll)
                 self.sam = None
                 self.get_logger().warn(f"axis model not available, no wrist roll: {exc}")
@@ -108,6 +119,24 @@ class YoloTrackerNode(Node):
         self.track_cls = {}
         self._dup_timer = self.create_timer(2.0, self.check_duplicate)
         self.get_logger().info(f"YOLO model {gp('model')} ready, classes={wanted or 'all'}")
+
+    def load_model(self, yolo, path):
+        """On a CPU use the OpenVINO version of the model (2-3x faster), made once next to the .pt."""
+        if self.device == "cpu" and path.endswith(".pt"):
+            try:
+                import openvino  # noqa: F401
+                ov = path[:-3] + "_openvino_model"
+                if not os.path.exists(os.path.join(ov, "metadata.yaml")):
+                    self.get_logger().info("first run on this CPU: converting the model to OpenVINO")
+                    yolo(path).export(format="openvino", imgsz=self.get_parameter("imgsz").value)
+                model = yolo(ov, task="detect")
+                model.predict(np.zeros((480, 640, 3), np.uint8), device="cpu", verbose=False,
+                              imgsz=self.get_parameter("imgsz").value)
+                self.get_logger().info("using OpenVINO")
+                return model
+            except Exception as exc:  # noqa: BLE001 - plain PyTorch still works
+                self.get_logger().warn(f"OpenVINO not used: {exc}")
+        return yolo(path)
 
     def check_duplicate(self):
         self._dup_timer.cancel()
