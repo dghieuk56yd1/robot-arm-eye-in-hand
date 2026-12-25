@@ -48,8 +48,7 @@ ibvs_node:
     # in degrees as found with "6 <deg>" in arm_cli; optional min_z, back, right (m).
     # No grip = the gripper stays open for that object until it has been measured.
     objects:
-      - "bottle height=0.02 grip=57"
-      - "orange height=0.03"
+      - "bottle height=0.02 grip=70"
     gripper_open: 0.0
-    gripper_closed: 1.0
+    gripper_closed: 1.2217         # rad (70 deg), for a class without its own grip
     gripper_wait: 1.0

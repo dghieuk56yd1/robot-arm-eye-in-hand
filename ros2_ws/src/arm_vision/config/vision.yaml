@@ -11,7 +11,7 @@ yolo_tracker:
     # COCO classes the arm may LOCK on (all classes are still detected and drawn); [""] = any
     # a track first seen as one of these stays lockable if YOLO later calls it something else
     # classes the arm may grasp; each one also needs a line under "objects" in arm_ibvs/config/ibvs.yaml
-    target_classes: ["bottle", "orange"]
+    target_classes: ["bottle"]
     # the gripper fingers, always at the same place in the 640x480 image (one was locked as a "cup")
     ignore_boxes: [0.0, 380.0, 190.0, 480.0,  595.0, 435.0, 640.0, 480.0]
     # direction a lying bottle points in, for the wrist roll: MobileSAM outlines it inside the YOLO box
