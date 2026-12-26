@@ -66,16 +66,19 @@ Cắm thêm USB camera cổ tay vào laptop.
 | 4 | về home rồi tắt |
 | 5 | ra lệnh bằng giọng nói |
 
-**Giọng nói** (tiếng Việt, không cần Internet, cài bằng `./scripts/install_voice.sh`): chọn 5, rồi nói hoặc gõ câu lệnh và Enter:
+**Giọng nói** (tiếng Việt, không cần Internet, cài bằng `./scripts/install_voice.sh`): chọn 5. Micro lúc đầu **tắt**:
+1. Bấm `m` (bàn phím tiếng Anh), micro bật.
+2. Nói câu lệnh.
+3. Bấm `m` lần nữa: micro tắt và robot làm theo.
+
+Micro tắt thì robot không nghe gì, nói chuyện thoải mái. Không nói được thì gõ câu lệnh rồi Enter (`gap qua cam`).
 
 | Câu lệnh | Robot làm |
 |---|---|
 | "gắp chai", "gắp quả cam", "gắp quả bóng" | vào tư thế tìm, gắp đúng loại đó và **tự gắp tiếp**, không cần gọi lại. Gọi tên vật khác để đổi |
-| "dừng lại" (hoặc bấm Enter) | dừng tay, kẹp giữ nguyên |
+| "dừng lại" (hoặc bấm Enter) | dừng tay ngay, không đợi bấm `m` lần hai; kẹp giữ nguyên |
 | "về nhà" (hoặc "về home") | kết thúc, về home. Đang giữ vật thì đặt xong mới về |
-| "mở kẹp" | mở kẹp (sau khi đã dừng) |
-
-Nói gần micro, nói gọn đúng câu lệnh. Khi thuyết trình, gõ `m` rồi Enter để tắt micro (gõ lại để bật).
+| "mở kẹp" (gõ: `tha ra`) | mở kẹp (sau khi đã dừng) |
 
 Lệnh "dừng lại" không thay được công tắc nguồn 5 V. Chọn micro khác: `MIC=plughw:1,0 ./scripts/start.sh` (xem tên bằng `arecord -L`).
 

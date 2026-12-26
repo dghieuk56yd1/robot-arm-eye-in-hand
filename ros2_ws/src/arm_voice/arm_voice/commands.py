@@ -1,7 +1,7 @@
 """Vietnamese sentence -> robot command. No ROS / audio imports, unit-testable."""
 import re
 import unicodedata
-from typing import Optional
+from typing import List, Optional
 
 # YOLO class: words that name it. Add a line here (and in vision.yaml, ibvs.yaml) for a new object.
 OBJECTS = {
@@ -20,7 +20,7 @@ OPEN = ["mở kẹp", "thả ra", "mở tay"]
 def hotwords() -> list:
     """Phrases the recogniser should prefer when it is in doubt."""
     things = ["chai", "cái chai", "cam", "quả cam", "trái cam", "bóng", "quả bóng", "trái bóng"]
-    return [f"{v} {t}" for v in ("gắp", "lấy") for t in things] + ["về nhà", "về home", "dừng lại", "mở kẹp"]
+    return [f"{v} {t}" for v in ("gắp", "lấy") for t in things] + ["về nhà", "về hôm", "dừng lại", "mở kẹp"]
 
 
 def plain(text: str) -> str:
@@ -57,10 +57,14 @@ _KIND = r"(cái|quả|trái|quạt|quà)"
 _SOUNDS = {"bottle": r"(chai|chay|trai)", "orange": r"(cam|căm)", "sports ball": r"(bóng|banh)"}
 
 
+def _clean(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", unicodedata.normalize("NFC", text.lower())).split())
+
+
 def parse_spoken(text: str) -> Optional[str]:
     """Command in a sentence written by the speech recogniser, or None. Only a sentence that is
     nothing but a command counts: the robot must not react to people talking about it."""
-    t = " ".join(re.sub(r"[^\w\s]", " ", unicodedata.normalize("NFC", text.lower())).split())
+    t = _clean(text)
     if len(t.split()) > 7:
         return None
     for cls, word in _SOUNDS.items():
@@ -76,3 +80,33 @@ def parse_spoken(text: str) -> Optional[str]:
     if cmd == "stop":
         return cmd if (_has(t, NOT, str) and _has(t, PICK, str)) or t.startswith("dừng") else None
     return cmd if cmd and cmd.startswith("pick") and t.split()[0] in PICK and len(t.split()) <= 4 else None
+
+
+def parse_recording(whole: str, sentences: List[str]) -> Optional[str]:
+    """Command in one recording (between two presses of m), or None.
+    whole = everything as one sentence, sentences = the same cut at the pauses.
+    A short recording may be worded freely ("robot ơi lấy cho em quả cam nhé"): the person pressed a
+    key to talk to the robot. In a long one only the last sentence that is a command counts."""
+    for text in [whole] + sentences[::-1]:
+        cmd = parse_spoken(text)
+        if cmd:
+            return cmd
+    t = _clean(whole)
+    n = len(t.split())
+    if n > 10:
+        return None
+    cmd = parse(t)
+    if cmd or n > 6 or _has(t, NOT, str):
+        return cmd
+    # the verb was not understood: the object must be what the sentence ends with
+    found = [cls for cls, word in _SOUNDS.items() if re.search(rf"\b{word}\b", t)]
+    if len(found) == 1 and re.search(rf"\b{_SOUNDS[found[0]]}( (đi|nhé|nha|với|ạ|em))*$", t):
+        return f"pick {found[0]}"
+    return None
+
+
+def spoken_name(cmd: str) -> str:
+    """'pick orange' -> 'gắp quả cam', to show the person what was understood."""
+    verb, _, cls = cmd.partition(" ")
+    return f"gắp {SPOKEN.get(cls, cls)}" if verb == "pick" else {"stop": "dừng lại", "home": "về nhà",
+                                                               "open": "mở kẹp"}[verb]

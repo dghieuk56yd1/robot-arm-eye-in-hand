@@ -1,6 +1,6 @@
 import pytest
 
-from arm_voice.commands import OBJECTS, hotwords, parse, parse_spoken
+from arm_voice.commands import OBJECTS, hotwords, parse, parse_recording, parse_spoken, spoken_name
 
 
 @pytest.mark.parametrize("text, cmd", [
@@ -36,3 +36,28 @@ def test_hotwords_are_commands():
 ])
 def test_heard(heard, cmd):
     assert parse_spoken(heard) == cmd
+
+
+@pytest.mark.parametrize("whole, sentences, cmd", [
+    ("gắp quả cam", ["gắp quả cam"], "pick orange"),
+    ("gắp quả cam", ["gắp", "quả cam"], "pick orange"),                    # a pause in the middle
+    ("robot ơi lấy cho em quả cam nhé", [], "pick orange"),                # free wording, short
+    ("sao bác ơi lấy cho em quả cam nhé", [], "pick orange"),              # the same, as it was heard
+    ("cam", ["cam"], "pick orange"), ("phát bóng", ["phát bóng"], "pick sports ball"),
+    ("quả cam này ngon", ["quả cam này ngon"], None), ("chai nước này của ai", [], None),
+    ("đừng gắp quả cam", ["đừng", "gắp quả cam"], "stop"),
+    ("gắp quả cam dừng lại", ["gắp quả cam dừng lại"], "stop"),
+    ("gắp quả cam à nhầm gắp quả bóng", ["gắp quả cam", "à nhầm", "gắp quả bóng"], "pick sports ball"),
+    # microphone left on during a talk: only a sentence that is a whole command
+    ("hôm nay em xin trình bày về cánh tay robot gắp quả cam", ["hôm nay em xin trình bày về cánh tay robot"], None),
+    ("hôm nay em xin trình bày cánh tay robot về nhà", ["hôm nay em xin trình bày cánh tay robot", "về nhà"], "home"),
+    ("gắp chai và cam", [], None), ("có quả cam không", [], None), ("em cảm ơn thầy", ["em cảm ơn thầy"], None),
+    ("", [], None),
+])
+def test_recording(whole, sentences, cmd):
+    assert parse_recording(whole, sentences) == cmd
+
+
+def test_spoken_name():
+    assert [spoken_name(c) for c in ("pick orange", "stop", "home", "open")] == [
+        "gắp quả cam", "dừng lại", "về nhà", "mở kẹp"]

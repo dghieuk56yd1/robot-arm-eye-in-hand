@@ -1,14 +1,23 @@
-"""Voice commands in Vietnamese, offline (sherpa-onnx Zipformer). Typing them + Enter works too.
+"""Voice commands in Vietnamese, offline (sherpa-onnx Zipformer), push to talk.
 
-  microphone (arecord) -> silero VAD (cuts sentences) -> Zipformer -> commands.parse_spoken() -> /arm/command (std_msgs/String)
+Keys:  m       microphone on; m again = microphone off, and the robot does what was said in between
+       Enter   stop the arm at once
+       a sentence + Enter   the same commands, typed ("gap qua cam")
+
+  microphone (arecord) -> silero VAD (cuts sentences) -> Zipformer -> commands.parse_recording()
+    -> /arm/command (std_msgs/String): "pick orange" | "home" | "stop" | "open"
   /arm/say (messages from ibvs_node) -> shown here
 """
+import codecs
+import collections
 import os
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
+import tty
 
 import numpy as np
 import rclpy
@@ -16,9 +25,14 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
 
-from arm_voice.commands import SPOKEN, hotwords, parse, parse_spoken
+from arm_voice.commands import SPOKEN, hotwords, parse, parse_recording, parse_spoken, spoken_name
 
 RATE = 16000
+BLOCK = 512              # samples the VAD takes at a time (32 ms)
+BEFORE = 5               # blocks kept from just before m was pressed (people start talking early)
+AFTER = 10               # blocks still recorded after m: the last word is on its way through the sound card
+LONGEST = 400            # blocks (13 s) at the end of a recording that are recognised as one sentence
+KEY_REPEAT = 0.7         # s: a held key sends m again and again, Enter often follows m by habit
 
 
 class VoiceNode(Node):
@@ -28,8 +42,12 @@ class VoiceNode(Node):
         self.declare_parameter("mic", "default")     # ALSA name, list them with: arecord -L
         self.pub = self.create_publisher(String, "/arm/command", 10)
         self.create_subscription(String, "/arm/say", self.on_say, 10)
+        self.create_timer(0.1, lambda: None)         # spin() must wake up now and then to notice Ctrl+C
         self.mic_proc = None
-        self.mic_on = True
+        self.mic_ready = False                       # also False again once the node is closing
+        self.mic_on = False
+        self.dropped = False                         # Enter was pressed during a recording
+        self.terminal = None                         # terminal settings to put back at the end
         threading.Thread(target=self.typed, daemon=True).start()
         threading.Thread(target=self.listen, daemon=True).start()
 
@@ -39,26 +57,71 @@ class VoiceNode(Node):
             text = text.replace(cls, vi)
         print(f"  Robot: {text}", flush=True)
 
-    def send(self, cmd: str, heard: str):
-        print(f"  Nghe: {heard}", flush=True)
+    def send(self, cmd: str):
+        print(f"  Lệnh: {spoken_name(cmd)}", flush=True)
         self.pub.publish(String(data=cmd))
 
+    # ------------------------------------------------------------------ keyboard
     def typed(self):
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                self.send("stop", "Enter")
-            elif line.lower() == "m":
-                self.mic_on = not self.mic_on
-                print("  Micro: " + ("BẬT" if self.mic_on else "TẮT (gõ m để bật lại)"), flush=True)
-            else:
-                cmd = parse(line, typed=True)
-                if cmd:
-                    self.send(cmd, line)
-                else:
-                    print("  Không hiểu. Ví dụ: gắp chai | gắp quả cam | gắp quả bóng | về nhà | dừng lại | mở kẹp",
-                          flush=True)
+        if not sys.stdin.isatty():
+            for line in sys.stdin:
+                self.entered(line.strip())
+            return
+        self.terminal = termios.tcgetattr(sys.stdin)
+        tty.setcbreak(sys.stdin)                     # keys arrive one by one, Ctrl+C still works
+        utf8, line, last_m = codecs.getincrementaldecoder("utf-8")("ignore"), "", -1e9
+        while True:
+            data = os.read(sys.stdin.fileno(), 64)
+            if not data:
+                return
+            keys, now = utf8.decode(data), time.monotonic()
+            if keys.startswith("\x1b"):              # arrow keys and the like
+                continue
+            if not line and keys and not keys.strip("mM\r\n"):
+                if "m" in keys.lower():
+                    if now - last_m > KEY_REPEAT:
+                        self.toggle()
+                    last_m = now
+                elif now - last_m > KEY_REPEAT:
+                    self.entered("")
+                continue
+            for k in keys:
+                if k in "\r\n":
+                    print(flush=True)
+                    self.entered(line.strip())
+                    line = ""
+                elif k in "\x7f\b":
+                    if line:
+                        line = line[:-1]
+                        print("\b \b", end="", flush=True)
+                elif k.isprintable():
+                    line += k
+                    print(k, end="", flush=True)
 
+    def entered(self, line: str):
+        if not line:
+            self.send("stop")
+            if self.mic_on:                          # what was being said no longer counts
+                self.dropped, self.mic_on = True, False
+                print("  ○ Micro tắt", flush=True)
+        elif line.lower() == "m":
+            self.toggle()
+        else:
+            cmd = parse(line, typed=True)
+            if cmd:
+                self.send(cmd)
+            else:
+                print("  Không hiểu. Ví dụ: gap chai | gap qua cam | gap qua bong | ve nha | dung lai | tha ra",
+                      flush=True)
+
+    def toggle(self):
+        if not self.mic_ready:
+            print("  Micro chưa sẵn sàng, gõ lệnh rồi Enter vẫn được", flush=True)
+            return
+        self.mic_on = not self.mic_on
+        print("\n  ● MICRO BẬT, mời nói. Nói xong bấm m" if self.mic_on else "  ○ Micro tắt", flush=True)
+
+    # ------------------------------------------------------------------ microphone
     def load(self, path):
         """(recogniser, sentence cutter)"""
         import sherpa_onnx
@@ -80,6 +143,14 @@ class VoiceNode(Node):
         c.sample_rate = RATE
         return rec, sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=30)
 
+    @staticmethod
+    def hear(rec, samples) -> str:
+        quiet = np.zeros(RATE // 5, np.float32)
+        s = rec.create_stream()
+        s.accept_waveform(RATE, np.concatenate([quiet, samples, quiet]))
+        rec.decode_stream(s)
+        return s.result.text.lower().strip()
+
     def listen(self):
         try:
             rec, vad = self.load(self.get_parameter("model").value)
@@ -89,33 +160,72 @@ class VoiceNode(Node):
         except Exception as exc:  # noqa: BLE001 - typing still works
             print(f"!! Không nghe được ({exc}). Chạy ./scripts/install_voice.sh. Vẫn gõ lệnh được.", flush=True)
             return
-        print("Đang nghe. Nói: gắp chai | gắp quả cam | gắp quả bóng | về nhà | dừng lại | mở kẹp\n"
-              "Enter: dừng ngay.   m + Enter: tắt/bật micro", flush=True)
-        tail = np.zeros(RATE // 5, np.float32)
+        self.mic_ready = True
+        print("\nMicro đang TẮT.\n"
+              "  m       bật micro, nói câu lệnh, rồi bấm m lần nữa để robot làm\n"
+              "  Enter   dừng tay ngay\n"
+              "  Câu lệnh: gắp cái chai | gắp quả cam | gắp quả bóng | về nhà | dừng lại | mở kẹp\n"
+              "  Không nói được thì gõ, ví dụ: gap qua cam rồi Enter", flush=True)
+        before = collections.deque(maxlen=BEFORE)
+        audio, sentences, stopped, left = None, [], False, 0     # audio = the recording, None = microphone off
         while rclpy.ok():
-            data = self.mic_proc.stdout.read(2 * 512)            # the VAD works on 512 samples (32 ms)
-            if len(data) < 1024:
-                print("!! Mất micro. Vẫn gõ lệnh được.", flush=True)
+            data = self.mic_proc.stdout.read(2 * BLOCK)
+            if len(data) < 2 * BLOCK:
+                if self.mic_ready:
+                    print("!! Mất micro. Vẫn gõ lệnh được.", flush=True)
+                self.mic_ready = self.mic_on = False
                 return
-            if not self.mic_on:
+            block = np.frombuffer(data, np.int16).astype(np.float32) / 32768
+            if audio is None:
+                if not self.mic_on:
+                    before.append(block)                         # not listened to
+                    continue
+                audio, sentences, stopped, left = collections.deque(before, LONGEST), [], False, AFTER
                 vad.reset()
+                for b in before:
+                    vad.accept_waveform(b)
+            if self.dropped:
+                self.dropped, audio = False, None
                 continue
-            vad.accept_waveform(np.frombuffer(data, np.int16).astype(np.float32) / 32768)
+            audio.append(block)
+            vad.accept_waveform(block)
+            if not self.mic_on:
+                left -= 1
+                if left == 0:
+                    vad.flush()                                  # also the sentence that is still running
             while not vad.empty():
-                s = rec.create_stream()
-                s.accept_waveform(RATE, np.concatenate([tail, np.array(vad.front.samples, np.float32), tail]))
+                text = self.hear(rec, np.array(vad.front.samples, np.float32))
                 vad.pop()
-                rec.decode_stream(s)
-                text = s.result.text.lower().strip()
-                cmd = parse_spoken(text)
-                if cmd:
-                    self.send(cmd, text)
-                elif text:
+                if text:
+                    sentences.append(text)
                     print(f"  (nghe: {text})", flush=True)
+                if parse_spoken(text) == "stop":                 # does not wait for the second m
+                    stopped = True
+                    self.send("stop")
+            if left == 0:
+                self.finish(rec, np.concatenate(audio), sentences, stopped)
+                audio = None
+                before.clear()
+
+    def finish(self, rec, samples, sentences, stopped):
+        """The microphone was switched off: do what was said."""
+        whole = self.hear(rec, samples)
+        cmd = parse_recording(whole, sentences)
+        if cmd == "stop" and stopped:
+            return
+        if cmd:
+            self.send(cmd)
+        elif np.abs(samples).max() < 0.01:
+            print("  Micro gần như không có tiếng: chọn lại micro ở Settings > Sound > Input", flush=True)
+        else:
+            print(f"  Không nghe ra câu lệnh (nghe được: {whole or '...'}). Bấm m rồi nói lại", flush=True)
 
     def close(self):
+        if self.terminal:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.terminal)
         self.pub.publish(String(data="stop"))        # nobody is listening any more: stop the arm
         time.sleep(0.3)
+        self.mic_ready = False
         if self.mic_proc:
             self.mic_proc.terminate()
 
