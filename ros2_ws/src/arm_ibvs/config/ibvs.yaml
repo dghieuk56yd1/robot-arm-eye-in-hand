@@ -46,9 +46,13 @@ ibvs_node:
     sweep_speed: 0.25              # rad/s peak while looking for the object
     # Settings per object class (YOLO name). height = centre above the table (m), grip = closing angle
     # in degrees as found with "6 <deg>" in arm_cli; optional min_z, back, right (m).
+    # Round objects: height = half the diameter. Optional place_j1 = own base angle (rad) of the drop
+    # place, e.g. place_j1=1.3 drops that object on the other side (without it: J1 of place_pose).
     # No grip = the gripper stays open for that object until it has been measured.
     objects:
       - "bottle height=0.02 grip=70"
+      - "orange height=0.02 grip=70"
+      - "sports ball height=0.02 grip=70"
     gripper_open: 0.0
     gripper_closed: 1.2217         # rad (70 deg), for a class without its own grip
     gripper_wait: 1.0

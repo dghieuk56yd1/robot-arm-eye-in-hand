@@ -93,7 +93,7 @@ def mean_axis(angles: Sequence[float]) -> Tuple[float, float]:
 
 def parse_objects(rows: Sequence[str]) -> dict:
     """["bottle height=0.02 grip=57", ...] -> {"bottle": {"height": 0.02, "grip": 57.0}, ...}"""
-    known = ("height", "grip", "min_z", "back", "right")
+    known = ("height", "grip", "min_z", "back", "right", "place_j1")
     out = {}
     for row in rows:
         if "=" not in row:

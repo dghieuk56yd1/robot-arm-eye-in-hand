@@ -1,6 +1,6 @@
 """Pure-python target locking logic (no ROS / ultralytics imports, unit-testable)."""
 from dataclasses import dataclass
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set
 
 
 @dataclass
@@ -26,6 +26,26 @@ def inside_ignored(t: Track, boxes: List[float], min_part: float = 0.7) -> bool:
         if w > 0 and h > 0 and w * h / area >= min_part:
             return True
     return False
+
+
+class ClassVote:
+    """Steady class name per track: YOLO's name can flip from frame to frame (orange <-> sports
+    ball, bottle <-> vase). Among the wanted classes the one with the highest summed confidence wins."""
+
+    def __init__(self, wanted: Set[str]):
+        self.wanted = wanted
+        self.votes: Dict[int, Dict[str, float]] = {}
+
+    def name(self, track_id: int, seen: str, conf: float) -> str:
+        if seen in self.wanted:
+            v = self.votes.setdefault(track_id, {})
+            v[seen] = v.get(seen, 0.0) + conf
+        v = self.votes.get(track_id)
+        return max(v, key=v.get) if v else seen
+
+    def forget(self, live: Set[int], limit: int = 500) -> None:
+        if len(self.votes) > limit:
+            self.votes = {k: v for k, v in self.votes.items() if k in live}
 
 
 class TargetSelector:

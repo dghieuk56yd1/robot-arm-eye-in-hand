@@ -39,6 +39,7 @@ class S(Enum):
     PLACE = 8
     RELEASE = 9
     IDLE = 10
+    HOME = 12
 
 
 class IbvsNode(Node):
@@ -93,6 +94,10 @@ class IbvsNode(Node):
         d("objects", [""])                     # per class: "bottle height=0.02 grip=57 min_z=.. back=.. right=.."
         d("overrides", [""])                   # names set on the command line: win over the table
         d("gripper_wait", 1.0)
+        # command mode (voice): wait for "pick <class>" | "stop" | "home" | "open" on /arm/command,
+        # keep picking that object (search again after every place) until "home", "stop" or another "pick"
+        d("wait_command", False)
+        d("find_notice", 30.0)                 # s without seeing the named object before saying so
         # topics
         d("trajectory_topic", "/arm_controller/joint_trajectory")
         d("jog_topic", "/servo_node/delta_joint_cmds")
@@ -132,7 +137,11 @@ class IbvsNode(Node):
         self.sweep_side = 1.0
         self.limits = {}
         self.range_hist = []
-        self.enabled = bool(g("auto_start"))
+        self.command_mode = bool(g("wait_command"))
+        self.enabled = bool(g("auto_start")) and not self.command_mode
+        self.want = ""                         # only this class may be picked ("" = any)
+        self.find_t0 = 0.0                     # looking since; inf = already said "not seen"
+        self.next_cmd = ""                     # command to run once the object in the gripper is placed
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/robot_description", self.on_urdf, latched)
@@ -146,6 +155,11 @@ class IbvsNode(Node):
         self.pub_traj = self.create_publisher(JointTrajectory, g("trajectory_topic"), 10)
         self.pub_grip = self.create_publisher(Float64MultiArray, g("gripper_topic"), 10)
         self.pub_state = self.create_publisher(String, "/ibvs/state", 10)
+        self.pub_want = self.create_publisher(String, "/vision/wanted", latched)
+        self.pub_want.publish(String(data=""))
+        self.pub_say = self.create_publisher(String, "/arm/say", 10)
+        if self.command_mode:
+            self.create_subscription(String, "/arm/command", self.on_command, 10)
         self.servo_cli = self.create_client(Trigger, g("start_servo_service"))
         self.create_service(Trigger, "~/start", self.srv_start)
         self.create_service(Trigger, "~/stop", self.srv_stop)
@@ -180,6 +194,8 @@ class IbvsNode(Node):
             self.fx, self.fy, self.cx, self.cy = msg.k[0], msg.k[4], msg.k[2], msg.k[5]
 
     def on_target(self, msg: Detection2D):
+        if self.want and not (msg.results and msg.results[0].hypothesis.class_id == self.want):
+            return                             # still the previous object: YOLO has not switched yet
         # the class is fixed while the arm is grasping / carrying
         if msg.results and self.state in (S.WAIT, S.IDLE, S.SEARCH_GOTO, S.SEARCH_SWEEP, S.ALIGN):
             cls = msg.results[0].hypothesis.class_id
@@ -202,11 +218,68 @@ class IbvsNode(Node):
         return res
 
     def srv_stop(self, _req, res):
-        self.enabled = False
-        self.hold()
-        self.set_state(S.IDLE)
+        self.halt()
         res.success = True
         return res
+
+    def halt(self):
+        """Stop moving, keep the gripper as it is, wait for the next command."""
+        self.enabled = False
+        self.next_cmd = ""
+        self.stop()
+        self.hold()
+        self.set_state(S.IDLE)
+
+    def say(self, text: str):
+        """Short message for the person at the robot (shown by the voice node)."""
+        self.get_logger().info(text)
+        self.pub_say.publish(String(data=text))
+
+    def finish(self, text: str):
+        self.enabled = False
+        self.set_state(S.IDLE)
+        self.say(text)
+
+    def start_command(self, verb: str, cls: str):
+        self.next_cmd = ""
+        self.stop()
+        self.hold()
+        self.enabled = True
+        if verb == "home":
+            self.set_state(S.HOME)
+            self.say("Đang về home")
+            return
+        self.want = self.cls = cls
+        self.target = None
+        self.pub_want.publish(String(data=cls))
+        self.gripper(self.g("gripper_open"))
+        self.find_t0 = self.now()
+        self.set_state(S.SEARCH_GOTO)
+        self.say(f"Đang tìm: {cls}")
+
+    def on_command(self, msg: String):
+        verb, _, cls = msg.data.strip().partition(" ")
+        if verb == "stop":
+            self.halt()
+            self.say("Đã dừng")
+        elif not self.ready():
+            self.say("Robot chưa sẵn sàng, thử lại sau vài giây")
+        elif verb == "pick" and cls not in self.objects:
+            self.say(f"Chưa có thông số gắp cho '{cls}' trong ibvs.yaml")
+        elif verb in ("pick", "home"):
+            if self.enabled and self.state in (S.TWIST, S.REACH, S.GRASP, S.LIFT, S.PLACE, S.RELEASE):
+                # fingers around the object or holding it: turning away now would knock or drop it
+                self.next_cmd = msg.data.strip()
+                self.say("Đặt vật xong sẽ " + (f"chuyển sang: {cls}" if verb == "pick" else "về home"))
+            elif verb == "pick" and self.enabled and cls == self.want and self.state != S.HOME:
+                self.say(f"Đang gắp: {cls}")
+            else:
+                self.start_command(verb, cls)
+        elif self.enabled:
+            self.say("Đang bận, nói 'dừng lại' trước")
+        elif verb == "open":
+            self.gripper(self.g("gripper_open"))
+            self.say("Đã mở kẹp")
 
     # ------------------------------------------------------------------ helpers
     def set_state(self, s: S):
@@ -415,6 +488,12 @@ class IbvsNode(Node):
             return self.g(param)
         return self.objects.get(self.cls, {}).get(key, self.g(param))
 
+    def place_pose(self):
+        """Where to put the current object: place_pose, with its own base angle if it has one."""
+        pose = list(self.g("place_pose"))
+        pose[0] = self.objects.get(self.cls, {}).get("place_j1", pose[0])
+        return pose
+
     def closing_angle(self) -> float:
         """Gripper angle (rad) for the current object. A listed object without a measured `grip`
         is not squeezed: a wrong angle stalls and burns the small servo."""
@@ -442,6 +521,10 @@ class IbvsNode(Node):
             return
 
         st, t_in = self.state, self.now() - self.state_t
+        if self.command_mode and st in (S.SEARCH_GOTO, S.SEARCH_SWEEP) \
+                and self.now() - self.find_t0 > self.g("find_notice"):
+            self.find_t0 = math.inf
+            self.say(f"Chưa thấy: {self.want}, vẫn đang tìm. Nói 'về home' để kết thúc")
 
         if st in (S.WAIT, S.IDLE):
             if self.enabled and st == S.WAIT:
@@ -537,7 +620,7 @@ class IbvsNode(Node):
                 self.set_state(S.PLACE)
 
         elif st == S.PLACE:
-            if self.goto_pose(self.g("place_pose")):
+            if self.goto_pose(self.place_pose()):
                 self.gripper(self.g("gripper_open"))
                 self.set_state(S.RELEASE)
 
@@ -545,7 +628,18 @@ class IbvsNode(Node):
             self.stop()
             if t_in > self.g("gripper_wait"):
                 self.target = None
-                self.set_state(S.SEARCH_GOTO)
+                self.find_t0 = self.now()
+                if self.command_mode:
+                    self.say(f"Đã đặt xong: {self.want}")
+                if self.next_cmd:
+                    verb, _, cls = self.next_cmd.partition(" ")
+                    self.start_command(verb, cls)
+                else:
+                    self.set_state(S.SEARCH_GOTO)
+
+        elif st == S.HOME:
+            if self.goto_pose([0.0] * len(self.arm_joints)):
+                self.finish("Đã về home")
 
 
 def main():

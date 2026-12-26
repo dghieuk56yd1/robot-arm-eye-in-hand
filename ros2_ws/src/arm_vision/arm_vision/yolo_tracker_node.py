@@ -4,6 +4,8 @@ Publishes:
   /vision/target        vision_msgs/Detection2D       locked target (id = ByteTrack id)
   /vision/detections    vision_msgs/Detection2DArray  all tracked objects
   /vision/debug_image/compressed  sensor_msgs/CompressedImage  annotated frame (JPEG)
+Listens:
+  /vision/wanted        std_msgs/String (latched)     class to lock on, "" = any of target_classes
 Service:
   ~/reset_lock          std_srvs/Trigger              drop the current target
 """
@@ -16,13 +18,14 @@ import numpy as np
 import rclpy
 from cv_bridge import CvBridge
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
 from arm_vision.shape import long_axis
-from arm_vision.target_selector import TargetSelector, Track, inside_ignored
+from arm_vision.target_selector import ClassVote, TargetSelector, Track, inside_ignored
 
 
 MAX_AXIS_TIME = 0.15   # s; a slower outline model (no GPU) is switched off
@@ -115,8 +118,11 @@ class YoloTrackerNode(Node):
                 self.get_logger().warn(f"axis model not available, no wrist roll: {exc}")
         self.create_timer(0.005, self.process)
         self.create_service(Trigger, "~/reset_lock", self.on_reset)
-        # track id -> wanted class it was first seen as (YOLO may flip bottle <-> vase on one track)
-        self.track_cls = {}
+        # YOLO may flip bottle <-> vase or orange <-> sports ball on one track: vote per track
+        self.votes = ClassVote(self.wanted)
+        self.only = ""            # class asked for by voice, "" = any wanted class
+        self.create_subscription(String, "/vision/wanted", self.on_wanted,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._dup_timer = self.create_timer(2.0, self.check_duplicate)
         self.get_logger().info(f"YOLO model {gp('model')} ready, classes={wanted or 'all'}")
 
@@ -145,6 +151,13 @@ class YoloTrackerNode(Node):
             self.get_logger().error(
                 f"{n} publishers on /vision/target: another yolo_tracker is running. "
                 "Stop the other ./scripts/vision.sh, IDs and the arm control get mixed up.")
+
+    def on_wanted(self, msg):
+        if msg.data != self.only:
+            self.only = msg.data
+            if self.selector:
+                self.selector.reset()
+            self.get_logger().info(f"locking on: {self.only or 'any wanted class'}")
 
     def on_reset(self, _req, res):
         if self.selector:
@@ -199,21 +212,15 @@ class YoloTrackerNode(Node):
         if boxes is not None and boxes.id is not None:
             for xywh, tid, c, cls in zip(boxes.xywh.tolist(), boxes.id.int().tolist(),
                                          boxes.conf.tolist(), boxes.cls.int().tolist()):
-                name = res.names[cls]
-                if self.wanted:
-                    if name in self.wanted:
-                        self.track_cls.setdefault(tid, name)
-                    elif tid in self.track_cls:
-                        name = self.track_cls[tid]  # same track, class flicker: keep it lockable
+                name = self.votes.name(tid, res.names[cls], c)
                 track = Track(tid, name, c, *xywh)
                 if not inside_ignored(track, self.ignore):
                     tracks.append(track)
-            if len(self.track_cls) > 500:
-                live = {t.track_id for t in tracks}
-                self.track_cls = {k: v for k, v in self.track_cls.items() if k in live}
+            self.votes.forget({t.track_id for t in tracks})
 
         now = self.get_clock().now().nanoseconds * 1e-9
-        lockable = [t for t in tracks if not self.wanted or t.cls_name in self.wanted]
+        lockable = [t for t in tracks if (not self.wanted or t.cls_name in self.wanted)
+                    and self.only in ("", t.cls_name)]
         target = self.selector.update(lockable, now)
         if target is not None:
             self.measure_axis(frame, target, now)

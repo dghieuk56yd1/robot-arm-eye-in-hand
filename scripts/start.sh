@@ -48,6 +48,15 @@ ibvs() {  # chạy ở cửa sổ này; Ctrl+C dừng gắp và quay lại menu
   ./scripts/ibvs.sh 2>&1 | tee logs/ibvs.log
   trap 'exit 130' INT
 }
+voice() {  # gắp vật được gọi tên; Ctrl+C dừng tay và quay lại menu
+  trap : INT
+  COMMAND=1 run ibvs ./scripts/ibvs.sh
+  local p=${PIDS[-1]}
+  if ( wait_for ibvs "MoveIt Servo start requested" 30 "chạy lại ./scripts/build.sh" ); then ./scripts/voice.sh; fi
+  kill -TERM -- "-$p" 2>/dev/null
+  unset 'PIDS[-1]'
+  trap 'exit 130' INT
+}
 home() {
   ( source scripts/_env.sh
     ros2 topic pub --once /arm_controller/joint_trajectory trajectory_msgs/msg/JointTrajectory \
@@ -61,11 +70,13 @@ while true; do
   echo "  2  Chạy thử, kẹp không đóng (Ctrl+C để dừng)"
   echo "  3  Về tư thế home"
   echo "  4  Về home rồi tắt"
+  echo "  5  Ra lệnh bằng giọng nói (Ctrl+C để dừng)"
   read -r -p "Chọn: " c || exit 0
   case "$c" in
     1) ibvs ;;
     2) NO_GRIP=1 ibvs ;;
     3) home ;;
     4) home; exit 0 ;;
+    5) voice ;;
   esac
 done

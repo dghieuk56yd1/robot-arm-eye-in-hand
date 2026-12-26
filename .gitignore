@@ -6,7 +6,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.pt
+!arm_objects.pt
+dataset/
 runs/
 logs/
 *.pt.tmp
 *_openvino_model/
+voice_model/

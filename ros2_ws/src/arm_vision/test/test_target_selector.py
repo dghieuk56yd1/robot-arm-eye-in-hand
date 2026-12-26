@@ -79,3 +79,13 @@ def test_own_gripper_is_ignored_but_not_the_bottle():
     assert not inside_ignored(Track(1, "bottle", 0.6, 405, 335, 190, 290), boxes)  # bottle at pre-grasp
     assert not inside_ignored(Track(2, "bottle", 0.6, 150, 360, 120, 230), boxes)  # partly over a finger
     assert not inside_ignored(Track(3, "bottle", 0.6, 20, 20, 30, 30), [0.0])      # disabled
+
+
+def test_class_vote_keeps_a_steady_name():
+    from arm_vision.target_selector import ClassVote
+    v = ClassVote({"bottle", "orange", "sports ball"})
+    assert v.name(1, "orange", 0.8) == "orange"
+    assert v.name(1, "sports ball", 0.4) == "orange"     # one weaker flip changes nothing
+    assert v.name(1, "apple", 0.9) == "orange"           # unwanted name on a wanted track
+    assert v.name(1, "sports ball", 0.7) == "sports ball"
+    assert v.name(2, "cup", 0.9) == "cup"

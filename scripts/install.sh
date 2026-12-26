@@ -29,10 +29,12 @@ rosdep update --rosdistro humble
 echo "=== 3/6 YOLO + ByteTrack (tải khoảng 3 GB) ==="
 "$REPO/scripts/install_yolo.sh"
 
-echo "=== 4/6 Mô hình nhận dạng ==="
+echo "=== 4/6 Mô hình nhận dạng và giọng nói ==="
 for m in yolov8s mobile_sam; do
   [ -s "$REPO/$m.pt" ] || { curl -fL -o "$REPO/$m.pt.tmp" "https://github.com/ultralytics/assets/releases/download/v8.3.0/$m.pt" && mv "$REPO/$m.pt.tmp" "$REPO/$m.pt"; }
 done
+
+"$REPO/scripts/install_voice.sh" || echo "!! Chưa cài được giọng nói, robot vẫn chạy. Thử lại sau: ./scripts/install_voice.sh"
 
 echo "=== 5/6 PlatformIO (nạp firmware) và quyền cổng USB ==="
 python3 -m pip install --user platformio

@@ -64,6 +64,20 @@ Cắm thêm USB camera cổ tay vào laptop.
 | 2 | chạy thử, kẹp không đóng |
 | 3 | về tư thế home |
 | 4 | về home rồi tắt |
+| 5 | ra lệnh bằng giọng nói |
+
+**Giọng nói** (tiếng Việt, không cần Internet, cài bằng `./scripts/install_voice.sh`): chọn 5, rồi nói hoặc gõ câu lệnh và Enter:
+
+| Câu lệnh | Robot làm |
+|---|---|
+| "gắp chai", "gắp quả cam", "gắp quả bóng" | vào tư thế tìm, gắp đúng loại đó và **tự gắp tiếp**, không cần gọi lại. Gọi tên vật khác để đổi |
+| "dừng lại" (hoặc bấm Enter) | dừng tay, kẹp giữ nguyên |
+| "về nhà" (hoặc "về home") | kết thúc, về home. Đang giữ vật thì đặt xong mới về |
+| "mở kẹp" | mở kẹp (sau khi đã dừng) |
+
+Nói gần micro, nói gọn đúng câu lệnh. Khi thuyết trình, gõ `m` rồi Enter để tắt micro (gõ lại để bật).
+
+Lệnh "dừng lại" không thay được công tắc nguồn 5 V. Chọn micro khác: `MIC=plughw:1,0 ./scripts/start.sh` (xem tên bằng `arecord -L`).
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
@@ -84,7 +98,19 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 **Thêm loại vật mới:**
 1. Thêm tên (theo tên lớp COCO, ví dụ `cup`) vào `target_classes` trong `ros2_ws/src/arm_vision/config/vision.yaml`.
 2. Thêm một dòng vào `objects`: `- "cup height=0.03 grip=30"`. `height` là độ cao tâm vật (m), `grip` là góc kẹp (độ).
-3. Chạy lại `./scripts/start.sh`.
+3. Muốn gọi bằng giọng nói: thêm tên tiếng Việt vào `ros2_ws/src/arm_voice/arm_voice/commands.py`.
+4. Chạy lại `./scripts/start.sh`.
+
+**Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ):
+1. Bật camera: `./scripts/camera.sh`. Ở cửa sổ khác: `./scripts/label.sh`, chụp và khoanh khoảng 100 ảnh mỗi vật (phím bấm ghi ngay trên cửa sổ).
+2. Tắt các cửa sổ, chạy `./scripts/train.sh` (nên dùng máy có card NVIDIA).
+3. Script in bảng so sánh model cũ và mới, lưu model mới thành `arm_objects.pt`. `start.sh` tự dùng file này. Muốn quay lại model cũ: đổi tên hoặc xoá file.
+
+**Vật tròn gắp lệch** (vật phải lọt giữa hai ngón khi kẹp mở hết): bật `start.sh` (để menu chờ, không chọn gì), mở cửa sổ khác và thử, mỗi lần đổi một số:
+```bash
+HOLD=1 NO_GRIP=1 BACK=0.015 RIGHT=0.0 MIN_Z=0.02 ./scripts/ibvs.sh   # hạ xuống rồi đứng yên để nhìn
+```
+Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch trái thì tăng `RIGHT`. Kẹp phía trên tâm quả làm quả bị đẩy ra thì giảm `MIN_Z` mỗi lần 0.003. Ưng rồi thì ghi vào dòng của vật đó trong `ibvs.yaml`, ví dụ `- "orange height=0.02 grip=70 back=0.015 min_z=0.017"`.
 
 Đo góc kẹp: tắt `start.sh`, chạy `python3 tools/arm_cli.py /dev/ttyUSB0`, gõ `6 0` (mở), `6 10`, `6 20`... tới khi vừa ôm chặt vật.
 
@@ -124,6 +150,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (I
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật |
 | `ros2_ws/src/arm_ibvs` | thuật toán IBVS và trình tự gắp |
+| `ros2_ws/src/arm_voice` | ra lệnh bằng giọng nói tiếng Việt |
 | `scripts`, `tools` | các lệnh chạy, công cụ calibrate |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.
