@@ -51,8 +51,8 @@ ibvs_node:
     # No grip = the gripper stays open for that object until it has been measured.
     objects:
       - "bottle height=0.02 grip=70"
-      - "orange height=0.02 grip=70"
-      - "sports ball height=0.02 grip=70"
+      - "orange height=0.02 grip=65"                       # 4 cm across
+      - "sports ball height=0.0175 grip=70 min_z=0.017"   # 3.5 cm across; fingers lower: centre is only 17.5 mm up
     gripper_open: 0.0
     gripper_closed: 1.2217         # rad (70 deg), for a class without its own grip
     gripper_wait: 1.0
