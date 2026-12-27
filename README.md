@@ -68,8 +68,23 @@ Cắm thêm USB camera cổ tay vào laptop.
 
 **AI khi bám vật:**
 - **YOLOv8 + ByteTrack** nhận ra vật và giữ đúng vật đó (khung đỏ trong cửa sổ camera).
-- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`). Tắt để so sánh: `AI=0 ./scripts/start.sh`.
-- **Logic mờ** chọn hệ số tốc độ: vật ở xa hoặc đang chạy thì tay đi nhanh, tới gần thì chậm lại. Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
+- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`).
+- **Mạng chọn hệ số điều khiển** (30 lần mỗi giây): tốc độ tay = hệ số × độ lệch. Mạng nhìn vật còn lệch bao xa, chạy nhanh hay chậm, tới gần hay ra xa, hình cũ bao lâu, khung nhận dạng có rung không, rồi chọn hệ số. Nó tự học bằng cách thử hơn một triệu lần trong mô phỏng (học tăng cường), bắt đầu từ bảng luật mờ.
+- Tắt cả hai mạng để so sánh: `AI=0 ./scripts/start.sh`, khi đó chỉ còn bộ lọc Kalman và luật mờ. Dừng bằng Ctrl+C thì hiện hệ số đã chọn, tay cách vật trung bình bao nhiêu cm và số lần giật, so hai lần chạy với nhau.
+
+Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
+
+**Các dấu trong cửa sổ camera** (phần chú thích nằm ngay dưới hình):
+
+| Dấu | Nghĩa |
+|---|---|
+| khung đỏ, `#5 bottle 0.93` | vật tay đang bám: số ByteTrack đặt cho nó, tên, độ tin cậy 93 % |
+| khung xanh lá | vật khác cũng gắp được, đang không bám |
+| dấu + trắng | đích: chỗ tay muốn đưa vật tới. Phím 5 là giữa hình, phím 1 và 2 là chỗ kẹp sẽ hạ xuống |
+| đường đỏ mảnh | còn lệch bao nhiêu so với đích |
+| vòng vàng `AI` | chỗ mạng GRU đoán vật sắp tới (khoảng 0,2 giây nữa), tay chạy theo chỗ này. Tay đang quay thì hình cũng trôi, nên vật nằm yên vẫn có vòng lệch khỏi khung |
+| đường xanh dương | hướng chai nằm, để xoay kẹp theo |
+| dòng dưới cùng | hệ số mạng đang chọn, còn cách đích bao nhiêu cm, vật chạy bao nhiêu cm/giây |
 
 Phím 5 để xem riêng phần bám:
 1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
@@ -84,7 +99,7 @@ Khoảng cách tới vật được tính từ **kích thước thật** của n
 
 **Độ trễ:** mỗi hình mang theo timestamp lúc camera chụp, nên độ trễ được tính riêng cho từng hình.
 - Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms.
-- Phím 5 ghi từng hình vào `logs/track_*.csv`: timestamp, vị trí vật (m), độ trễ (giây). Mở được bằng Excel để vẽ biểu đồ.
+- Phím 5 ghi từng hình vào `logs/track_*.csv`: timestamp, vị trí vật (m), độ trễ (giây), còn cách đích (m), hệ số đang dùng. Mở được bằng Excel để vẽ biểu đồ.
 - Xem trực tiếp lúc đang chạy: mở cửa sổ khác, chạy `./scripts/check.sh`.
 
 ⚠️ Khi robot chạy, giữ tay ở gần **công tắc nguồn 5 V**. Có gì bất thường thì tắt ngay.
@@ -99,7 +114,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `search_pose`, `follow_pose`, `place_pose` |
 | Độ cao dừng trên mặt bàn (m) | `min_tool_z` |
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
-| Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), bảng luật mờ `speed_rules`, tăng giảm tốc `jog_acc` (nhỏ = êm hơn) |
+| Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), tăng giảm tốc `jog_acc` (nhỏ = êm hơn). Hệ số do mạng chọn (`gain_net`), tắt mạng thì theo bảng luật mờ `speed_rules` |
 | Tốc độ lúc di chuyển, đặt vật | `goto_max_vel` |
 
 **Thêm loại vật mới:**
@@ -125,6 +140,19 @@ Chụp từng ảnh vẫn được: phím cách để chụp, khoanh, Enter.
 | thêm mạng GRU | 7,5 mm | 12,0 mm | 18,8 mm | 27,1 mm |
 
 Đó là số trong mô phỏng. Số trên tay thật hiện ra mỗi khi dừng phím 5 bằng Ctrl+C (vật phải chạy trên 8 cm/giây).
+
+**Train mạng chọn hệ số** (khoảng 6 phút, không cần robot hay card NVIDIA): `python3 tools/train_gain.py`. Không ai biết trước hệ số nào đúng, nên mạng tự thử: 64 bản hơi khác nhau điều khiển 4096 tay robot mô phỏng (hình trễ, khung rung, servo chậm, đế lắc), bản nào bám sát và êm thì học theo. Lấy tốc độ servo và gia tốc từ `ibvs.yaml`, nên đổi các số đó thì nên train lại. Tốt hơn luật mờ và mạng đang dùng mới lưu.
+
+Kết quả trên 1024 chuyển động mạng chưa gặp lúc train, luật mờ → mạng (lệnh train in lại bảng này):
+
+| Vật | Cách đích trung bình (cm) | Số lần giật mạnh mỗi phút |
+|---|---|---|
+| nằm yên | 0,63 → 0,52 | 0,3 → 0,2 |
+| tay đang hạ xuống gắp | 1,30 → 1,14 | 9,6 → 4,3 |
+| chạy chậm | 1,29 → 1,08 | 11,0 → 9,1 |
+| chạy nhanh | 5,93 → 5,66 | 22,0 → 18,2 |
+
+Đó cũng là số trong mô phỏng. Khớp đế quay tối đa 45°/giây (khoảng 20 cm/giây ở chỗ gắp), vật chạy nhanh hơn thế thì hệ số nào cũng không theo kịp.
 
 **Vật tròn gắp lệch** (vật phải lọt giữa hai ngón khi kẹp mở hết): bật `start.sh` (để menu chờ, không chọn gì), mở cửa sổ khác và thử, mỗi lần đổi một số:
 ```bash
@@ -162,7 +190,7 @@ Log từng phần nằm trong thư mục `logs/`.
 ## 7. Cấu trúc
 
 ```
-Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (GRU đoán vị trí + logic mờ + IBVS + trình tự gắp)
+Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (AI đoán vị trí + AI chọn hệ số + IBVS + trình tự gắp)
                                                               │
                                    MoveIt Servo (căn vật) ◄───┴───► quỹ đạo mượt (di chuyển, hạ, nâng)
                                               └──────► ros2_control ──► arm_hardware ──USB──► ESP32 ──► servo
@@ -175,7 +203,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (G
 | `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32 |
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật |
-| `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, logic mờ và Kalman (`speed.py`), mạng GRU đoán vị trí vật (`predictor.py`) |
+| `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, mạng GRU đoán vị trí vật (`predictor.py`), mạng chọn hệ số điều khiển (`gain.py`), Kalman và luật mờ (`speed.py`) |
 | `scripts`, `tools` | các lệnh chạy, công cụ calibrate |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.

@@ -15,13 +15,15 @@ import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
-from geometry_msgs.msg import PointStamped
+from geometry_msgs.msg import PolygonStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
+from arm_vision.legend import BLUE, GREEN, RED, WHITE, YELLOW, Legend
 from arm_vision.shape import long_axis
 from arm_vision.target_selector import ClassVote, TargetSelector, Track, inside_ignored
 
@@ -93,8 +95,12 @@ class YoloTrackerNode(Node):
         self.compressed = topic.endswith("/compressed")
         self.create_subscription(CompressedImage if self.compressed else Image, topic,
                                  self.on_image, qos_profile_sensor_data)
-        self.guess, self.guess_t = None, -1e9      # where the arm expects the object, only for the debug image
-        self.create_subscription(PointStamped, "/ibvs/predicted", self.on_guess, 1)
+        # only for the debug image: where the arm expects the object, where it wants to have it, a line of text
+        self.legend, self.who = Legend(), "AI"
+        self.guess = self.aim = None
+        self.info, self.info_t = "", -1e9
+        self.create_subscription(PolygonStamped, "/ibvs/marks", self.on_marks, 1)
+        self.create_subscription(String, "/ibvs/info", self.on_info, 1)
         # direction of a lying bottle: MobileSAM outlines the object inside the YOLO box
         self.sam = None
         self.axis_period = 1.0 / max(gp("axis_rate"), 0.1)
@@ -234,8 +240,12 @@ class YoloTrackerNode(Node):
                 f"target={target.cls_name + '#' + str(target.track_id) if target else None}")
             self.n_frames, self.t_infer, self.t_last_log = 0, 0.0, now
 
-    def on_guess(self, msg: PointStamped):
-        self.guess, self.guess_t = msg, self.get_clock().now().nanoseconds * 1e-9
+    def on_marks(self, msg: PolygonStamped):
+        self.guess, self.aim = ((p.x, p.y) for p in msg.polygon.points)
+        self.who = msg.header.frame_id
+
+    def on_info(self, msg: String):
+        self.info, self.info_t = msg.data, self.get_clock().now().nanoseconds * 1e-9
 
     @staticmethod
     def _to_msg(t: Track, header) -> Detection2D:
@@ -254,13 +264,16 @@ class YoloTrackerNode(Node):
 
     def _publish_debug(self, frame, tracks, target, header):
         h, w = frame.shape[:2]
-        cv2.drawMarker(frame, (w // 2, h // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)
+        working = self.aim is not None and self.get_clock().now().nanoseconds * 1e-9 - self.info_t < 0.3
+        pixel = lambda p: (int(np.clip(p[0], 0, w)), int(np.clip(p[1], 0, h)))  # noqa: E731
+        aim = pixel(self.aim) if working else (w // 2, h // 2)
+        cv2.drawMarker(frame, aim, WHITE, cv2.MARKER_CROSS, 20, 1)
         for t in tracks:
             locked = target is not None and t.track_id == target.track_id
             lockable = not self.wanted or t.cls_name in self.wanted
             if not lockable and not self.draw_all:
                 continue
-            color = (0, 0, 255) if locked else ((0, 255, 0) if lockable else (160, 160, 160))
+            color = RED if locked else (GREEN if lockable else (160, 160, 160))
             p1 = (int(t.cx - t.w / 2), int(t.cy - t.h / 2))
             p2 = (int(t.cx + t.w / 2), int(t.cy + t.h / 2))
             cv2.rectangle(frame, p1, p2, color, 2)
@@ -270,15 +283,14 @@ class YoloTrackerNode(Node):
                 r = 0.4 * max(t.w, t.h)
                 dx, dy = r * math.cos(self.last_axis), r * math.sin(self.last_axis)
                 cv2.line(frame, (int(t.cx - dx), int(t.cy - dy)), (int(t.cx + dx), int(t.cy + dy)),
-                         (255, 200, 0), 2)
-            if locked:
-                cv2.line(frame, (w // 2, h // 2), (int(t.cx), int(t.cy)), color, 1)
-                if self.get_clock().now().nanoseconds * 1e-9 - self.guess_t < 0.3:
-                    there = (int(np.clip(self.guess.point.x, 0, w)), int(np.clip(self.guess.point.y, 0, h)))
-                    cv2.line(frame, (int(t.cx), int(t.cy)), there, (0, 200, 255), 2)
-                    cv2.circle(frame, there, 9, (0, 200, 255), 2)
-                    cv2.putText(frame, self.guess.header.frame_id, (there[0] + 12, there[1] - 8),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 200, 255), 2)
+                         BLUE, 2)
+            if locked and working:
+                there = pixel(self.guess)
+                cv2.line(frame, aim, (int(t.cx), int(t.cy)), RED, 1)
+                cv2.line(frame, (int(t.cx), int(t.cy)), there, YELLOW, 2)
+                cv2.circle(frame, there, 9, YELLOW, 2)
+                cv2.putText(frame, self.who, (there[0] + 12, there[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, YELLOW, 2)
+        frame = self.legend.under(frame, self.who, self.info if working else "")
         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
             self.pub_dbg.publish(CompressedImage(header=header, format="jpeg", data=jpg.tobytes()))

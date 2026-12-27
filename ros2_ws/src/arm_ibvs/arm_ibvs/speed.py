@@ -59,6 +59,7 @@ class MotionFilter:
         self.cov = np.zeros((2, 2))                # shared by x and y
         self.other = None                          # somewhere else: place, pictures, first and last time
         self.seen_at = np.zeros(2)                 # measured place in the last picture
+        self.jitter = 0.002                        # m: how far the pictures lie beside the expected place
         if self.net:
             self.net.reset()
         self.rest_at(np.zeros(2), math.inf)
@@ -112,6 +113,7 @@ class MotionFilter:
         cov = a @ self.cov @ a.T + q
         gain = cov[:, 0] / (cov[0, 0] + self.noise ** 2)
         error = pos - (self.pos + self.vel * dt)
+        self.jitter += 0.15 * (min(float(np.linalg.norm(error)), 0.03) - self.jitter)
         self.t, self.pos, self.vel = t, self.pos + self.vel * dt + gain[0] * error, self.vel + gain[1] * error
         self.cov = cov - np.outer(gain, cov[0])
         self.input = features(pos - self.seen_at, dt, error, self.vel)

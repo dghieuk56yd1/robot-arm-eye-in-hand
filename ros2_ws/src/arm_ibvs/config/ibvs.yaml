@@ -5,11 +5,14 @@ ibvs_node:
     rate: 30.0
     auto_start: true
 
-    # How fast ALIGN / APPROACH / FOLLOW go: fuzzy logic (arm_ibvs/speed.py). Far from the object, or object
-    # running away -> fast; near and still -> calm. All joint speeds below are real speeds of the arm.
+    # How fast ALIGN / APPROACH / FOLLOW go: speed = gain x distance to the aim. A neural network chooses the gain
+    # 30 times a second (arm_ibvs/gain.py, trained with tools/train_gain.py). none = the fuzzy rules below
+    gain_net: gain.npz
     speed: 1.0                     # 1 = as fast as the servos allow, 0.6 = calmer: SPEED=0.6 ./scripts/ibvs.sh
-    # The 9 gains were found by trial in a simulation of this arm (35000 runs of 8 s), the borders of
-    # still_fast and hand_accel so that an arm with play, a soft base or slow servos does not start to swing.
+    # Fuzzy rules (arm_ibvs/speed.py), used with gain_net: none, and what the network learned from first. Far from the
+    # object, or object running away -> fast; near and still -> calm. The 9 gains were found by trial in a simulation
+    # of this arm (35000 runs of 8 s), the borders of still_fast (used with the network, too) and hand_accel so that
+    # an arm with play, a soft base or slow servos does not start to swing.
     near_far: [0.008, 0.034, 0.085]   # m between the object and where it should be: near, middle, far
     still_fast: [0.035, 0.09, 0.18]   # m/s of the object: still, moving, moving fast
     speed_rules: [0.6, 1.5, 2.1,   # gain (1/s) when near:   object still, moving, moving fast

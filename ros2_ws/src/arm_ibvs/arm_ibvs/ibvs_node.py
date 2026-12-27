@@ -3,7 +3,7 @@
 SEARCH -> ALIGN (centre target) -> APPROACH (IBVS incl. depth) -> REACH (blind move along
 tool z) -> GRASP -> LIFT -> PLACE -> RELEASE -> SEARCH
 FOLLOW (follow:=true): only keep the object in the middle of the image, e.g. held in a hand.
-How fast ALIGN, APPROACH and FOLLOW go is decided by the fuzzy rules in speed.py.
+How fast ALIGN, APPROACH and FOLLOW go is decided by a neural network (gain.py), or by the fuzzy rules in speed.py.
 """
 import math
 import os
@@ -19,7 +19,7 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import get_package_share_directory
 from control_msgs.msg import JointJog
-from geometry_msgs.msg import PointStamped
+from geometry_msgs.msg import Point32, PolygonStamped
 from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -32,7 +32,8 @@ from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from vision_msgs.msg import Detection2D
 
-from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, mean_axis, parse_objects
+from arm_ibvs.gain import GainLog, GainNet
+from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, interaction_matrix, mean_axis, parse_objects
 from arm_ibvs.jerks import JerkLog
 from arm_ibvs.kinematics import Chain
 from arm_ibvs.planner import jaw_yaw, plan_line, plan_twist, time_path, wrap_half
@@ -72,8 +73,9 @@ class IbvsNode(Node):
         d("auto_start", True)
         # IBVS
         d("damping", 0.03)
-        # speed: fuzzy rules, see speed.py
-        d("speed", 1.0)                        # 1 = as below, 0.6 = everything calmer (never above 1)
+        d("speed", 1.0)                        # 1 = as fast as chosen below, 0.6 = everything calmer (never above 1)
+        d("gain_net", "gain.npz")              # neural network that chooses the gain, see gain.py; none = off
+        # fuzzy rules that choose the gain without the network, see speed.py
         d("near_far", [0.008, 0.034, 0.085])   # m between object and aim: near, middle, far
         d("still_fast", [0.035, 0.09, 0.18])   # m/s of the object: still, moving, moving fast
         d("speed_rules", [0.6, 1.5, 2.1, 2.4, 2.4, 2.7, 2.4, 3.3, 3.6])   # gain (1/s) of the 9 rules
@@ -152,7 +154,11 @@ class IbvsNode(Node):
             self.get_logger().warn("speed above 1 is not used: 1 is already as fast as the servos can")
         self.fuzzy = FuzzySpeed(g("near_far"), g("still_fast"), g("speed_rules"))
         # where the object is on the table and how fast it moves
-        self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"), net=self.load_net())
+        self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"),
+                                  net=self.load_net("predictor", Predictor, "looks ahead", "the Kalman filter alone"))
+        self.gain_net = self.load_net("gain_net", GainNet, "chooses the gain", "the fuzzy rules")
+        self.gain, self.distance, self.gain_t = math.nan, math.nan, -1e9     # of the last step
+        self.gains = GainLog()
         self.score = Score()                   # network against Kalman filter, measured on the real arm
         self.delay = Delay()                   # how old the pictures are, from their time stamps
         self.q = {}
@@ -207,10 +213,11 @@ class IbvsNode(Node):
         self.pub_traj = self.create_publisher(JointTrajectory, g("trajectory_topic"), 10)
         self.pub_grip = self.create_publisher(Float64MultiArray, g("gripper_topic"), 10)
         self.pub_state = self.create_publisher(String, "/ibvs/state", 10)
-        self.pub_guess = self.create_publisher(PointStamped, "/ibvs/predicted", 1)
+        self.pub_marks = self.create_publisher(PolygonStamped, "/ibvs/marks", 1)
+        self.pub_info = self.create_publisher(String, "/ibvs/info", 1)
         self.track_log = open(g("track_log"), "w") if self.follow and g("track_log") else None
         if self.track_log:
-            self.track_log.write("timestamp_s,x_m,y_m,delay_s\n")
+            self.track_log.write("timestamp_s,x_m,y_m,delay_s,distance_m,gain\n")
         self.servo_cli = self.create_client(Trigger, g("start_servo_service"))
         self.create_service(Trigger, "~/start", self.srv_start)
         self.create_service(Trigger, "~/stop", self.srv_stop)
@@ -220,14 +227,14 @@ class IbvsNode(Node):
         self.get_logger().info("IBVS node up, waiting for robot_description / joint_states")
         self.get_logger().info("Thấy tay GIẬT thì bấm Enter. Ctrl+C để dừng và xem vì sao giật")
 
-    def load_net(self):
-        """The neural network that looks ahead, None if it is switched off or missing."""
-        name = self.g("predictor")
+    def load_net(self, param, kind, job, instead):
+        """A trained neural network, None if it is switched off or missing."""
+        name = self.g(param)
         for folder in (Path(__file__).resolve().parent.parent, Path(get_package_share_directory("arm_ibvs"))):
             if (folder / "config" / name).is_file():
-                self.get_logger().info(f"neural network looks ahead: {name}")
-                return Predictor(str(folder / "config" / name))
-        self.get_logger().info("no neural network, the Kalman filter alone looks ahead")
+                self.get_logger().info(f"neural network {job}: {name}")
+                return kind(str(folder / "config" / name))
+        self.get_logger().info(f"no neural network {job}, but {instead}")
         return None
 
     # ------------------------------------------------------------------ callbacks
@@ -327,7 +334,8 @@ class IbvsNode(Node):
                                    throttle_duration_sec=2.0)
             return False
         if self.track_log:
-            self.track_log.write(f"{t:.3f},{place[0]:.4f},{place[1]:.4f},{now - t:.3f}\n")
+            self.track_log.write(f"{t:.3f},{place[0]:.4f},{place[1]:.4f},{now - t:.3f},"
+                                 f"{self.distance:.4f},{self.gain:.2f}\n")
         old, sure = self.track.pos, self.track.sure
         used = self.track.update(t, place)
         if used:
@@ -413,13 +421,32 @@ class IbvsNode(Node):
                 s[2] = self.fx * self.g("object_width_m") / max(self.target.bbox.size_x, 1.0)
         return s
 
-    def show_guess(self, s):
-        """Where the arm expects the object in the picture (px); drawn into the camera window."""
-        m = PointStamped()
+    def show(self, s, goal):
+        """For the camera window: where the arm expects the object in the picture and where it wants to have it
+        (px), and a line of text."""
+        m = PolygonStamped()
         m.header.stamp = self.get_clock().now().to_msg()
         m.header.frame_id = "AI" if self.track.net else "Kalman"
-        m.point.x, m.point.y = float(self.cx + self.fx * s[0]), float(self.cy + self.fy * s[1])
-        self.pub_guess.publish(m)
+        m.polygon.points = [Point32(x=float(self.cx + self.fx * p[0]), y=float(self.cy + self.fy * p[1])) for p in (s, goal)]
+        self.pub_marks.publish(m)
+        self.pub_info.publish(String(data=(
+            f"Hệ số do {'AI' if self.gain_net else 'luật mờ'} chọn: {self.gain:.1f}      cách đích "
+            f"{self.distance * 100:.1f} cm      vật chạy {self.track.speed * 100:.0f} cm/s").replace(".", ",")))
+
+    def choose_gain(self, s, e, distance, v_obj, jc) -> float:
+        """Gain (1/s) of the control law for this step. e: error in the image, v_obj: speed of the object (m/s, camera
+        frame), jc: camera Jacobian of the joints used"""
+        if not self.gain_net:
+            return self.fuzzy(distance, self.track.speed)
+        if self.now() - self.gain_t > 0.2:         # the arm was at rest
+            self.gain_net.reset()
+        self.gain_t = self.now()
+        metres = np.array([s[2], s[2], 1.0])       # per unit of e
+        way = e * metres / max(distance, 1e-6)     # from the aim to the object
+        shift = interaction_matrix(*s) @ jc @ self.qd_now * (e != 0.0) * metres     # what the arm's own speed does to e
+        return self.gain_net(distance, self.track.speed, float(v_obj @ way), -float(shift @ way),
+                             min(max(self.now() - self.track.t, 0.0), 0.6), self.track.jitter,
+                             abs(self.qd_now[0]) / self.g("max_joint_vel"))
 
     def goal_view(self) -> np.ndarray:
         """Where the object should be in the image, and at which depth."""
@@ -738,12 +765,10 @@ class IbvsNode(Node):
                 return
             s = self.view()
             self.delay.told.append(self.now() - self.track.t)
-            self.show_guess(s)
             weights = (1.0, 1.0, 1.0) if st == S.APPROACH else (1.0, 1.0, 0.0)
             # far away or running object -> fast, near and still -> calm
             e = (s - goal) * weights
             distance = float(np.linalg.norm([e[0] * s[2], e[1] * s[2], e[2]]))
-            gain = self.fuzzy(distance, self.track.speed)
             v_table = np.append(self.track.velocity(self.now() + self.g("look_ahead"),
                                                     self.fuzzy.moving(self.track.speed)), 0.0)
             v_obj = self.cam_chain.fk(self.q)[:3, :3].T @ v_table
@@ -752,8 +777,11 @@ class IbvsNode(Node):
                 rest = dict(zip(self.arm_joints, self.home))
                 posture = [0.0 if j == "joint1" else rest[j] - self.q[j] for j in self.ibvs_joints]
             jc = self.cam_chain.jacobian(self.q, self.ibvs_joints, frame="tip")
+            self.distance, self.gain = distance, self.choose_gain(s, e, distance, v_obj, jc)
+            self.gains.see(self.gain, distance, self.track.speed)
+            self.show(s, goal)
             q, lo, hi = self.limit_arrays(self.ibvs_joints)
-            qd, e = ibvs_joint_velocity(s, goal, jc, self.speed * gain, weights, self.g("damping"),
+            qd, e = ibvs_joint_velocity(s, goal, jc, self.speed * self.gain, weights, self.g("damping"),
                                         self.speed * self.g("max_joint_vel"), q, lo, hi,
                                         self.g("limit_margin"), v_obj, posture)
             self.drive(qd)
@@ -763,7 +791,7 @@ class IbvsNode(Node):
                        and self.track.still_for(self.now()) > self.g("still_time"))
             if t_in % 1.0 < 1.0 / self.g("rate"):
                 self.get_logger().info(f"{st.name}: {distance * 100:.1f} cm to go, object moves "
-                                       f"{self.track.speed * 100:.0f} cm/s -> gain {gain:.1f} (err x {e[0]:+.3f} "
+                                       f"{self.track.speed * 100:.0f} cm/s -> gain {self.gain:.1f} (err x {e[0]:+.3f} "
                                        f"y {e[1]:+.3f} depth {e[2]:+.3f} m, Z {s[2]:.3f})")
             self.align_count = self.align_count + 1 if centred else 0
             if st == S.ALIGN and self.align_count >= self.g("align_cycles"):
@@ -821,7 +849,8 @@ def main():
         pass
     node.halt()
     time.sleep(0.2)                                # give the message time to leave
-    lines = node.delay.summary(node.g("look_ahead")), node.score.summary(), node.jerks.summary()
+    lines = (node.delay.summary(node.g("look_ahead")), node.score.summary(),
+             node.gains.summary("mạng AI" if node.gain_net else "luật mờ"), node.jerks.summary())
     print("\n".join(x for x in lines if x), flush=True)
     node.destroy_node()
     rclpy.try_shutdown()
