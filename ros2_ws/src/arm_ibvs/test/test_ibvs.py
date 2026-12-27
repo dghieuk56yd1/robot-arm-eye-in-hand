@@ -120,7 +120,7 @@ def test_image_axis_to_table_direction():
 def test_object_table():
     import pytest
     from arm_ibvs.ibvs import parse_objects
-    t = parse_objects(["bottle height=0.02 grip=57", "sports ball height=0.03", ""])
-    assert t == {"bottle": {"height": 0.02, "grip": 57.0}, "sports ball": {"height": 0.03}}
+    t = parse_objects(["bottle height=0.02 size=0.08 grip=57", "sports ball height=0.03", ""])
+    assert t == {"bottle": {"height": 0.02, "size": 0.08, "grip": 57.0}, "sports ball": {"height": 0.03}}
     with pytest.raises(ValueError):
         parse_objects(["orange hieght=0.03"])

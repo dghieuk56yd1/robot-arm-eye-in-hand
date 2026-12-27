@@ -79,7 +79,9 @@ class IbvsNode(Node):
         d("still_radius", 0.008)               # m: only an object that stays within this distance ...
         d("still_time", 1.5)                   # s: ... for this long is grasped (a hand also pauses)
         d("follow", False)                     # only follow the object, never go down to grasp it
-        d("follow_height", 0.05)               # m above the table: about where a hand holds it
+        d("follow_pose", [0.0, -0.2, 1.35, 0.0, 1.4])   # search pose for following: camera higher, sees more
+        d("follow_reach", 0.7)                 # m from the base: following looks this far
+        d("follow_lost", 1.5)                  # s: following goes on this long to where a lost object went
         d("target_offset_px", [0.0, 0.0])      # desired target pixel = principal point + offset
         d("grasp_back", 0.0)                   # m: grasp this much closer to the base than taught
         d("grasp_right", 0.0)                  # m: ... and this much to the right (seen from the base)
@@ -90,6 +92,7 @@ class IbvsNode(Node):
         d("grasp_depth", 0.08)                 # m, Z* at the end of APPROACH (same source as depth)
         d("depth_tol", 0.01)
         d("object_width_m", 0.06)              # fallback depth from bbox width when range invalid
+        d("object_size", 0.04)                 # m: longest side of the object, for following
         d("range_max_age", 0.3)
         d("target_timeout", 0.7)
         d("lost_hold", 2.0)
@@ -145,8 +148,10 @@ class IbvsNode(Node):
         self.tool_chain = None
         self.fx = self.fy = None
         self.cx = self.cy = None
+        self.width, self.height_px = 640, 480  # size of the picture
         self.target = None
         self.target_t = -1e9
+        self.held, self.held_z = None, 0.0     # m: distance from the camera, height of an object in a hand
         self.range = None
         self.range_t = -1e9
 
@@ -165,7 +170,8 @@ class IbvsNode(Node):
         self.jogging = False
         self.sweep_side = 1.0
         self.sweeps = 0                        # how often the base has swept in this search
-        self.look = g("search_pose")[0]        # base angle to search at: where the object was last
+        self.home = list(g("follow_pose" if self.follow else "search_pose"))   # where it looks for objects
+        self.look = self.home[0]               # base angle to search at: where the object was last
         self.strikes = 0                       # see check_alone()
         self.limits = {}
         self.range_hist = []
@@ -220,6 +226,7 @@ class IbvsNode(Node):
     def on_info(self, msg: CameraInfo):
         if msg.k[0] > 0:
             self.fx, self.fy, self.cx, self.cy = msg.k[0], msg.k[4], msg.k[2], msg.k[5]
+            self.width, self.height_px = msg.width or 640, msg.height or 480
 
     def on_target(self, msg: Detection2D):
         # the class is fixed while the arm is grasping / carrying
@@ -228,7 +235,7 @@ class IbvsNode(Node):
             if cls != self.cls:
                 self.cls = cls
                 self.track.reset()             # other object, other height
-                self.target = None
+                self.target = self.held = None
                 self.get_logger().info(f"target is '{cls}': {self.objects.get(cls, 'default settings')}")
         if self.ready() and self.locate(msg):
             self.target = msg
@@ -261,20 +268,43 @@ class IbvsNode(Node):
         if not 0.0 <= now - t <= 0.5:
             t = now - 0.1                      # camera driver without a usable time stamp
         self.q_img = self.pose_at(t - self.g("arm_lag"))
-        c = msg.bbox.center.position
         cam = self.cam_chain.fk(self.q_img)
-        ray = cam[:3, :3] @ np.array([(c.x - self.cx) / self.fx, (c.y - self.cy) / self.fy, 1.0])
-        z = (self.height() - cam[2, 3]) / ray[2] if ray[2] < -1e-3 else -1.0
+        near, far = self.g("reach")
+        x, y, hand = msg.bbox.center.position.x, msg.bbox.center.position.y, math.inf
+        if self.follow:
+            x, y, hand = self.in_hand(msg.bbox)
+            far = self.g("follow_reach")
+        ray = cam[:3, :3] @ np.array([(x - self.cx) / self.fx, (y - self.cy) / self.fy, 1.0])
+        z = (self.obj("height", "object_height") - cam[2, 3]) / ray[2] if ray[2] < -1e-3 else math.inf
+        z = min(z, hand)                           # on the table, or nearer in a hand
         if not 0.02 < z < 1.0:
             return False
-        place = (cam[:3, 3] + z * ray)[:2]
-        near, far = self.g("reach")
+        place = cam[:3, 3] + z * ray
+        self.held_z, place = float(place[2]), place[:2]
         if not near < np.hypot(*place) < far:      # something in the room, not on the table
             self.get_logger().info(f"ignored: '{self.cls}' {np.hypot(*place) * 100:.0f} cm from the base",
                                    throttle_duration_sec=2.0)
             return False
         self.track.update(t, place)
         return True
+
+    def in_hand(self, box):
+        """Centre (px) and depth (m) of an object that a hand holds at any height. How far away it is
+        shows its size in the picture; the edge of the picture may cut a part of it off."""
+        size = self.fx * self.obj("size", "object_size")       # px, seen from 1 m
+        centre, cut = [box.center.position.x, box.center.position.y], False
+        depth = size / max(box.size_x, box.size_y, 1.0)
+        if self.held is None or self.now() - self.target_t > 1.0:
+            self.held = depth
+        for i, (long, end) in enumerate(((box.size_x, self.width), (box.size_y, self.height_px))):
+            low, high = centre[i] - long / 2, centre[i] + long / 2
+            if low < 4 or high > end - 4:
+                cut = True
+                hidden = max(size / self.held - long, 0.0)     # px beyond the edge
+                centre[i] += hidden / 2 if high > end - 4 else -hidden / 2
+        if not cut:
+            self.held += 0.2 * (depth - self.held)
+        return centre[0], centre[1], self.held
 
     def pose_at(self, t: float) -> dict:
         """Real joint positions at time `t`, between the two nearest /joint_states."""
@@ -301,7 +331,8 @@ class IbvsNode(Node):
                 and all(j in self.q for j in self.arm_joints))
 
     def target_fresh(self) -> bool:
-        return self.target is not None and self.now() - self.target_t < self.g("target_timeout")
+        limit = self.g("follow_lost") if self.state == S.FOLLOW else self.g("target_timeout")
+        return self.target is not None and self.now() - self.target_t < limit
 
     def base_angle(self, a: float) -> float:
         """`a`, but not too close to the limits of the base."""
@@ -310,7 +341,7 @@ class IbvsNode(Node):
 
     def height(self) -> float:
         """Height of the object's centre above the table."""
-        return self.g("follow_height") if self.follow else self.obj("height", "object_height")
+        return self.held_z if self.follow else self.obj("height", "object_height")
 
     def view(self) -> np.ndarray:
         """The object as the camera sees it from the current pose: [x, y, Z], x and y normalized image
@@ -351,6 +382,10 @@ class IbvsNode(Node):
         change = np.asarray(qd, dtype=float) - self.qd_now
         room = self.speed * self.jog_acc / self.g("rate")
         self.qd_now = self.qd_now + change * min(1.0, float(np.min(room / np.maximum(np.abs(change), 1e-9))))
+        q, lo, hi = (np.array(v) for v in self.limit_arrays(self.ibvs_joints))
+        if q.ndim:                                 # ever slower towards a joint limit: MoveIt Servo would
+            self.qd_now = np.clip(self.qd_now, np.minimum(5.0 * (lo + 0.05 - q), 0.0),   # halt the whole arm
+                                  np.maximum(5.0 * (hi - 0.05 - q), 0.0))
         self.jog(self.ibvs_joints, self.qd_now)
 
     def jog(self, names, vels):
@@ -569,7 +604,7 @@ class IbvsNode(Node):
                 self.set_state(S.SEARCH_GOTO)
 
         elif st == S.SEARCH_GOTO:
-            reached = self.goto_pose([self.look] + list(self.g("search_pose"))[1:])
+            reached = self.goto_pose([self.look] + self.home[1:])
             if t_in % 1.0 < 1.0 / self.g("rate"):
                 self.get_logger().info(f"SEARCH_GOTO: max joint error {self.pose_err:.3f} rad, "
                                        f"target {'seen' if self.target_fresh() else 'not seen'}")
@@ -588,14 +623,15 @@ class IbvsNode(Node):
                 self.hold()
                 self.set_state(S.FOLLOW if self.follow else S.ALIGN)
                 return
-            if self.target is not None and not self.sweeps and t_in < self.g("look_time"):
+            hurry = 2.0 if self.follow else 1.0    # a hand does not wait
+            if self.target is not None and not self.sweeps and t_in < self.g("look_time") / hurry:
                 return                             # YOLO often finds it again in a moment
             # close to where it was last seen, then wider, then the whole table
             if self.sweeps == 4:
-                self.look = self.g("search_pose")[0]
+                self.look = self.home[0]
             wide = min(0.3 * (1 + self.sweeps), self.g("sweep_amplitude"))
-            goal = [self.base_angle(self.look + self.sweep_side * wide)] + list(self.g("search_pose"))[1:]
-            if self.goto_pose(goal, self.g("sweep_speed")):
+            goal = [self.base_angle(self.look + self.sweep_side * wide)] + self.home[1:]
+            if self.goto_pose(goal, self.g("sweep_speed") * hurry):
                 self.sweep_side = -self.sweep_side
                 self.sweeps += 1
 
@@ -621,7 +657,9 @@ class IbvsNode(Node):
                     # go back up to the search pose first (no sweeping from down near the table),
                     # but keep looking where it was
                     if self.target is not None:
-                        self.look = self.base_angle(math.atan2(self.track.pos[1], self.track.pos[0]))
+                        x, y = self.track.at(self.now())
+                        self.look = self.base_angle(math.atan2(y, x))
+                        self.sweep_side = 1.0 if x * self.track.vel[1] > y * self.track.vel[0] else -1.0
                     self.get_logger().warn(f"target lost in {st.name} -> back to the search pose")
                     self.set_state(S.SEARCH_GOTO)
                 return
@@ -634,8 +672,8 @@ class IbvsNode(Node):
             v_table = np.append(self.track.vel * self.fuzzy.moving(self.track.speed), 0.0)
             v_obj = self.cam_chain.fk(self.q)[:3, :3].T @ v_table
             posture = None
-            if st == S.FOLLOW:                     # stay near the search pose, only the base turns freely
-                rest = dict(zip(self.arm_joints, self.g("search_pose")))
+            if st == S.FOLLOW:                     # stay near follow_pose, only the base turns freely
+                rest = dict(zip(self.arm_joints, self.home))
                 posture = [0.0 if j == "joint1" else rest[j] - self.q[j] for j in self.ibvs_joints]
             jc = self.cam_chain.jacobian(self.q, self.ibvs_joints, frame="tip")
             q, lo, hi = self.limit_arrays(self.ibvs_joints)
@@ -689,7 +727,7 @@ class IbvsNode(Node):
             self.stop()
             if t_in > self.g("gripper_wait"):
                 self.target = None
-                self.look = self.g("search_pose")[0]
+                self.look = self.home[0]
                 self.set_state(S.SEARCH_GOTO)
 
 

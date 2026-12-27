@@ -64,11 +64,17 @@ static void attach_all() {
     servos[i].setPeriodHertz(SERVO_FREQ_HZ);
     servos[i].attach(SERVOS[i].pin, SERVOS[i].min_us, SERVOS[i].max_us);
   }
+  // The library starts with 10 bit pulses: steps of 19.5 us = 2 deg, the arm moved like on stairs and shook.
+  // 16 bit: 0.03 deg. Only works after attach(), and for all servos before the first pulse (shared timers).
+  for (int i = 0; i < NUM_JOINTS; ++i) servos[i].setTimerWidth(16);
   attached = true;
 }
 
 static void detach_all() {
-  for (int i = 0; i < NUM_JOINTS; ++i) servos[i].detach();
+  for (int i = 0; i < NUM_JOINTS; ++i) {
+    servos[i].release();  // pulse length 0, so that attach_all() starts without a wrong pulse
+    servos[i].detach();
+  }
   attached = false;
 }
 
@@ -78,7 +84,8 @@ static void freeze_targets() {
 
 static void write_servo(int i, float deg) {
   const ServoCal &c = SERVOS[i];
-  const float us = c.min_us + (c.max_us - c.min_us) * deg / 180.0f;
+  // The arm was calibrated with 10 bit pulses, which were rounded down by 10 us on average.
+  const float us = c.min_us + (c.max_us - c.min_us) * deg / 180.0f - 10.0f;
   servos[i].writeMicroseconds((int)us);
 }
 
@@ -252,12 +259,12 @@ void setup() {
     const float zero = rad_to_servo_deg(i, 0.0f);
     float d = (have && !isnan(boot[i])) ? clampf(boot[i], SERVOS[i].min_deg, SERVOS[i].max_deg) : zero;
     target_deg[i] = current_deg[i] = saved_deg[i] = d;
-    servos[i].setPeriodHertz(SERVO_FREQ_HZ);
-    servos[i].attach(SERVOS[i].pin, SERVOS[i].min_us, SERVOS[i].max_us);
+  }
+  attach_all();
+  for (int i = 0; i < NUM_JOINTS; ++i) {
     write_servo(i, current_deg[i]);
     delay(150);  // stagger start-up to limit inrush current on the 5 V rail
   }
-  attached = true;
 
   pinMode(US_TRIG_PIN, OUTPUT);
   pinMode(US_ECHO_PIN, INPUT);

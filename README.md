@@ -68,10 +68,10 @@ Cắm thêm USB camera cổ tay vào laptop.
 
 **Tốc độ tự đổi (logic mờ + Kalman):** vật ở xa thì tay đi nhanh, tới gần thì đi chậm lại; vật chạy thì tay chạy theo, vật đứng yên khoảng 1,5 giây mới hạ xuống gắp. Phím 5 để xem riêng phần bám:
 1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
-2. Cầm vật, giơ thấp cách mặt bàn khoảng 3–8 cm, di chuyển sang trái, phải, ra, vào.
-3. Mất vật quá 2 giây thì tay về tư thế tìm, nhìn về chỗ cũ thêm 3 giây rồi đế mới quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
+2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
+3. Mất vật quá 1,5 giây thì tay về tư thế tìm, nhìn về phía vật vừa đi, rồi đế quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
 
-Trong mô phỏng, tay bám tốt tới khoảng 10–15 cm/giây; nhanh hơn nữa thì servo đế không theo kịp. Trên tay thật nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
+Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Trong mô phỏng, tay bám tốt tới khoảng 15 cm/giây; nhanh hơn nữa thì servo đế không theo kịp. Trên tay thật nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
@@ -84,7 +84,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Muốn đổi | Dòng |
 |---|---|
 | Độ cao vật và góc kẹp từng loại | `objects` |
-| Tư thế tìm vật, chỗ thả | `search_pose`, `place_pose` |
+| Tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `search_pose`, `follow_pose`, `place_pose` |
 | Độ cao dừng trên mặt bàn (m) | `min_tool_z` |
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
 | Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), bảng luật mờ `speed_rules` |
@@ -92,7 +92,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 
 **Thêm loại vật mới:**
 1. Thêm tên (theo tên lớp COCO, ví dụ `cup`) vào `target_classes` trong `ros2_ws/src/arm_vision/config/vision.yaml`.
-2. Thêm một dòng vào `objects`: `- "cup height=0.03 grip=30"`. `height` là độ cao tâm vật (m), `grip` là góc kẹp (độ).
+2. Thêm một dòng vào `objects`: `- "cup height=0.03 size=0.08 grip=30"`. `height` là độ cao tâm vật (m), `size` là cạnh dài nhất nhìn từ trên (m), `grip` là góc kẹp (độ).
 3. Chạy lại `./scripts/start.sh`.
 
 **Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ):
@@ -120,6 +120,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Đế quay lúc có khung đỏ lúc không | nhận dạng kém: thêm ánh sáng, train bằng ảnh của robot (mục 4) |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
+| Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, đo 5 V ở hàng V–G lúc tay chạy (phải ≥ 4,8 V, thấp hơn thì dùng dây nguồn to hơn), siết horn; vẫn bị thì thay servo đế |
 | `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |
 | Kẹp chưa tới vật | giảm `min_tool_z` bớt 0.005 |
