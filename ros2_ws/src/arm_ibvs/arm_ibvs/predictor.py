@@ -83,3 +83,22 @@ class Score:
         kalman, ai = 1000 * self.sum / self.n
         return (f"Đoán trước 0,2 giây lúc vật chạy trên 8 cm/giây: mạng AI sai trung bình {ai:.0f} mm, chỉ Kalman sai "
                 f"{kalman:.0f} mm ({self.n} lần đo)")
+
+
+class Delay:
+    """How old is the picture the arm acts on? The camera writes into every picture when it was taken
+    (header.stamp), YOLO passes this time on, and the node compares it with the clock."""
+
+    def __init__(self):
+        self.seen, self.told = deque(maxlen=50000), deque(maxlen=50000)     # s: YOLO is done, the arm is told
+        self.unusable = 0                          # pictures without a usable time stamp
+
+    def summary(self, look_ahead: float) -> str:
+        if self.unusable > len(self.seen):
+            return "Độ trễ: camera không ghi timestamp dùng được, đang lấy tạm 100 ms"
+        if len(self.told) < 20:
+            return ""
+        seen, told = 1000 * np.array(self.seen), 1000 * np.array(self.told)
+        return (f"Độ trễ theo timestamp: từ lúc chụp hình tới lúc YOLO xong {seen.mean():.0f} ms (lâu nhất "
+                f"{seen.max():.0f} ms), tới lúc ra lệnh {told.mean():.0f} ms, nên đoán trước "
+                f"{told.mean() + 1000 * look_ahead:.0f} ms")

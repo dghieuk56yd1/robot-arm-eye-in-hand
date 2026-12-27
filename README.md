@@ -82,6 +82,11 @@ Khoảng cách tới vật được tính từ **kích thước thật** của n
 
 **Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V).
 
+**Độ trễ:** mỗi hình mang theo timestamp lúc camera chụp, nên độ trễ được tính riêng cho từng hình.
+- Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms.
+- Phím 5 ghi từng hình vào `logs/track_*.csv`: timestamp, vị trí vật (m), độ trễ (giây). Mở được bằng Excel để vẽ biểu đồ.
+- Xem trực tiếp lúc đang chạy: mở cửa sổ khác, chạy `./scripts/check.sh`.
+
 ⚠️ Khi robot chạy, giữ tay ở gần **công tắc nguồn 5 V**. Có gì bất thường thì tắt ngay.
 
 ## 4. Thay đổi cài đặt

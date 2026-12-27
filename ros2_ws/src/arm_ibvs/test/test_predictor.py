@@ -2,7 +2,7 @@ import os
 
 import numpy as np
 
-from arm_ibvs.predictor import LIMIT, Predictor, Score, features
+from arm_ibvs.predictor import LIMIT, Delay, Predictor, Score, features
 from arm_ibvs.speed import MotionFilter
 
 NET = os.path.join(os.path.dirname(__file__), "..", "config", "predictor.npz")
@@ -65,3 +65,14 @@ def test_score_measures_both():
     kalman, ai = 1000 * score.sum / score.n
     assert score.n > 150 and ai < kalman and "mạng AI sai" in score.summary()
     assert Score().summary() == ""
+
+
+def test_delay_from_time_stamps():
+    d = Delay()
+    assert d.summary(0.06) == ""                   # nothing measured yet
+    d.seen.extend([0.08, 0.12] * 20)
+    d.told.extend([0.10, 0.14] * 20)
+    text = d.summary(0.06)
+    assert "YOLO xong 100 ms (lâu nhất 120 ms)" in text and "ra lệnh 120 ms" in text and "đoán trước 180 ms" in text
+    d.unusable = 100
+    assert "không ghi timestamp" in d.summary(0.06)

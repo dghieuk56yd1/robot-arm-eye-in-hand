@@ -36,7 +36,7 @@ from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, mean_axis, parse_obj
 from arm_ibvs.jerks import JerkLog
 from arm_ibvs.kinematics import Chain
 from arm_ibvs.planner import jaw_yaw, plan_line, plan_twist, time_path, wrap_half
-from arm_ibvs.predictor import Predictor, Score
+from arm_ibvs.predictor import Delay, Predictor, Score
 from arm_ibvs.speed import FuzzySpeed, MotionFilter, ServoModel
 
 
@@ -154,6 +154,7 @@ class IbvsNode(Node):
         # where the object is on the table and how fast it moves
         self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"), net=self.load_net())
         self.score = Score()                   # network against Kalman filter, measured on the real arm
+        self.delay = Delay()                   # how old the pictures are, from their time stamps
         self.q = {}
         self.servos = ServoModel(g("servo_speed"), g("servo_accel"))
         self.q_hist = deque(maxlen=400)        # (time, real joint positions) of the last 2 s
@@ -208,6 +209,8 @@ class IbvsNode(Node):
         self.pub_state = self.create_publisher(String, "/ibvs/state", 10)
         self.pub_guess = self.create_publisher(PointStamped, "/ibvs/predicted", 1)
         self.track_log = open(g("track_log"), "w") if self.follow and g("track_log") else None
+        if self.track_log:
+            self.track_log.write("timestamp_s,x_m,y_m,delay_s\n")
         self.servo_cli = self.create_client(Trigger, g("start_servo_service"))
         self.create_service(Trigger, "~/start", self.srv_start)
         self.create_service(Trigger, "~/stop", self.srv_stop)
@@ -300,8 +303,11 @@ class IbvsNode(Node):
         """Put the detection on the table with the arm pose at the moment the picture was taken (the
         arm has moved on since) and feed it to the motion filter. False if the arm cannot get there."""
         now, t = self.now(), Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
-        if not 0.0 <= now - t <= 0.5:
+        if 0.0 <= now - t <= 0.5:
+            self.delay.seen.append(now - t)
+        else:
             t = now - 0.1                      # camera driver without a usable time stamp
+            self.delay.unusable += 1
         self.q_img = self.pose_at(t - self.g("arm_lag"))
         cam = self.cam_chain.fk(self.q_img)
         near, far = self.g("reach")
@@ -321,7 +327,7 @@ class IbvsNode(Node):
                                    throttle_duration_sec=2.0)
             return False
         if self.track_log:
-            self.track_log.write(f"{t:.3f},{place[0]:.4f},{place[1]:.4f}\n")
+            self.track_log.write(f"{t:.3f},{place[0]:.4f},{place[1]:.4f},{now - t:.3f}\n")
         old, sure = self.track.pos, self.track.sure
         used = self.track.update(t, place)
         if used:
@@ -731,6 +737,7 @@ class IbvsNode(Node):
                     self.set_state(S.SEARCH_GOTO)
                 return
             s = self.view()
+            self.delay.told.append(self.now() - self.track.t)
             self.show_guess(s)
             weights = (1.0, 1.0, 1.0) if st == S.APPROACH else (1.0, 1.0, 0.0)
             # far away or running object -> fast, near and still -> calm
@@ -814,7 +821,8 @@ def main():
         pass
     node.halt()
     time.sleep(0.2)                                # give the message time to leave
-    print("\n".join(x for x in (node.score.summary(), node.jerks.summary()) if x), flush=True)
+    lines = node.delay.summary(node.g("look_ahead")), node.score.summary(), node.jerks.summary()
+    print("\n".join(x for x in lines if x), flush=True)
     node.destroy_node()
     rclpy.try_shutdown()
 
