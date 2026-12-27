@@ -39,7 +39,7 @@ struct ServoCal {
 constexpr ServoCal SERVOS[NUM_JOINTS] = {
   // pin zero  dir   min   max   min_us max_us speed
   { 13,  88.0f,  1.0f,   0.0f, 180.0f, 500, 2500,  90.0f },  // joint1 base yaw     MG996R
-  { 14,  86.0f, -1.0f,   0.0f, 180.0f, 612, 2377,  60.0f },  // joint2 shoulder     MG996R
+  { 14, 101.0f, -1.0f,   0.0f, 180.0f, 612, 2377,  60.0f },  // joint2 shoulder     MG996R
   { 27,  35.0f,  1.0f,   0.0f, 180.0f, 667, 2381,  90.0f },  // joint3 elbow        MG996R
   { 26,  85.0f,  1.0f,   0.0f, 180.0f, 500, 2500, 120.0f },  // joint4 wrist roll   MG90S
   { 25, 140.0f, -1.0f,   0.0f, 180.0f, 500, 2500, 120.0f },  // joint5 wrist pitch  MG90S

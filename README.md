@@ -95,10 +95,15 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 2. Thêm một dòng vào `objects`: `- "cup height=0.03 size=0.08 grip=30"`. `height` là độ cao tâm vật (m), `size` là cạnh dài nhất nhìn từ trên (m), `grip` là góc kẹp (độ).
 3. Chạy lại `./scripts/start.sh`.
 
-**Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ):
-1. Bật camera: `./scripts/camera.sh`. Ở cửa sổ khác: `./scripts/label.sh`, chụp và khoanh khoảng 100 ảnh mỗi vật (phím bấm ghi ngay trên cửa sổ).
-2. Tắt các cửa sổ, chạy `./scripts/train.sh` (nên dùng máy có card NVIDIA).
-3. Script in bảng so sánh model cũ và mới, lưu model mới thành `arm_objects.pt`. `start.sh` tự dùng file này. Muốn quay lại model cũ: đổi tên hoặc xoá file.
+**Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ). Robot nhận kém ở cảnh nào thì quay thêm đúng cảnh đó rồi train lại:
+1. Chạy `./scripts/start.sh`, chọn 2, tay tới tư thế tìm thì bấm Ctrl+C: tay đứng yên. Mở cửa sổ khác: `./scripts/label.sh`, gõ tiếng Anh.
+2. Để **một** vật trong hình, bấm `v` để quay. Cầm vật đi chậm khoảng 40 giây: gần, xa, sát mép hình, xoay, bị ngón tay che một phần, đặt xuống bàn rồi cầm lên. Bấm `v` để dừng.
+3. Hình đầu tiên hiện ra: kéo chuột khoanh sát vật, bấm 1 (chai), 2 (cam) hoặc 3 (bóng), rồi Enter. Các hình sau máy tự khoanh (SAM 2; máy không có card NVIDIA thì lâu).
+4. Bấm chuột vào hình khoanh sai để bỏ, Enter để sang trang và lưu.
+5. Mỗi vật quay 3 video, mỗi video đổi nền hoặc ánh sáng, một video quay lúc tay đang chạy phím 5. Quay thêm 1 video **không có vật nào** (mặt bàn, bàn tay, đồ khác): tới hình đầu tiên bấm `z` tới khi hết khung rồi Enter.
+6. Tắt các cửa sổ, chạy `./scripts/train.sh` (nên dùng máy có card NVIDIA). Bảng in ra cho biết **từng vật** nhận đúng bao nhiêu, so với model gốc và model đang dùng. Model nào tốt nhất thì được lưu thành `arm_objects.pt`, `start.sh` tự dùng file này; bản trước đó là `arm_objects_old.pt`.
+
+Chụp từng ảnh vẫn được: phím cách để chụp, khoanh, Enter.
 
 **Vật tròn gắp lệch** (vật phải lọt giữa hai ngón khi kẹp mở hết): bật `start.sh` (để menu chờ, không chọn gì), mở cửa sổ khác và thử, mỗi lần đổi một số:
 ```bash
@@ -118,7 +123,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `ESP32 rebooted (reason 9: BROWNOUT)` | nguồn servo yếu, hoặc chưa rút jumper 5V–V |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
-| Đế quay lúc có khung đỏ lúc không | nhận dạng kém: thêm ánh sáng, train bằng ảnh của robot (mục 4) |
+| Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, đo 5 V ở hàng V–G lúc tay chạy (phải ≥ 4,8 V, thấp hơn thì dùng dây nguồn to hơn), siết horn; vẫn bị thì thay servo đế |
 | `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |

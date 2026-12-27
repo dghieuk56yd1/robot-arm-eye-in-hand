@@ -172,7 +172,7 @@
   <joint name="joint2" type="revolute">  <!-- shoulder -->
     <parent link="link1"/><child link="link2"/>
     <origin xyz="${shoulder_x} 0 ${shoulder_h}"/><axis xyz="0 1 0"/>
-    <limit lower="-1.620" upper="1.220" velocity="${vel}" effort="${eff_big}"/>  <!-- x1.133 after servo scale (2026-12-23) -->
+    <limit lower="-1.300" upper="1.220" velocity="${vel}" effort="${eff_big}"/>  <!-- horn re-mounted 2026-12-27: servo zero 101, range -79..101 deg -->
   </joint>
   <joint name="joint3" type="revolute">  <!-- elbow -->
     <parent link="link2"/><child link="link3"/>
