@@ -1,6 +1,8 @@
+import math
+
 import numpy as np
 
-from arm_ibvs.speed import FuzzySpeed, MotionFilter, degrees_of
+from arm_ibvs.speed import FuzzySpeed, MotionFilter, ServoModel, degrees_of
 
 RULES = [0.6, 1.5, 3.0, 1.2, 2.5, 3.5, 2.5, 3.5, 3.5]
 
@@ -65,3 +67,35 @@ def test_other_object_restarts_the_filter():
         k.update(i / 18, [0.25, 0.1 * i / 18])
     k.update(20 / 18, [0.20, -0.10])
     assert np.allclose(k.pos, [0.20, -0.10]) and k.speed == 0.0 and k.still_for(20 / 18) == 0.0
+
+
+def test_wrong_detection_in_a_few_pictures_does_not_count():
+    k = MotionFilter()
+    for i in range(3):                             # 0.1 s at 18 pictures/s
+        k.update(i / 18, [0.25, 0.0])
+    assert not k.sure
+    for i in range(3, 12):                         # then something at another place
+        k.update(i / 18, [0.25, 0.15])
+        assert k.sure == (i >= 9)
+    k.update(4.0, [0.25, 0.152])                   # lost for a while, back at the same place: still known
+    assert k.sure and k.speed == 0.0
+    k.reset()
+    assert not k.sure
+
+
+def test_servo_model_moves_like_the_esp32():
+    m = ServoModel([45.0, 90.0], [90.0, 240.0])
+    log, goal = [], np.radians([60.0, 0.0])
+    for i in range(201):                           # 4 s, /joint_states at 50 Hz, target jumps by 60 deg
+        log.append(np.degrees(m.update(i * 0.02, np.zeros(2) if i == 0 else goal)))
+    log = np.array(log)
+    speed = np.diff(log[:, 0]) / 0.02
+    assert abs(log[-1, 0] - 60) < 1e-6 and (log[:, 1] == 0).all()
+    assert speed.max() < 45.1 and np.diff(speed).max() / 0.02 < 91.0 and log[:, 0].max() < 60.001
+
+
+def test_servo_model_lags_when_the_base_turns_fast():
+    m, w = ServoModel([45.0], [90.0]), math.radians(40.0)
+    for i in range(150):
+        real = m.update(i * 0.02, [w * i * 0.02])
+    assert 0.15 < (w * i * 0.02 - real[0]) / w < 0.30        # s behind the command

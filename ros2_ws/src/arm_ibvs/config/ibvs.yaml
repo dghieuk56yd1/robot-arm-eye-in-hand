@@ -8,17 +8,21 @@ ibvs_node:
     # How fast ALIGN / APPROACH / FOLLOW go: fuzzy logic (arm_ibvs/speed.py). Far from the object, or object
     # running away -> fast; near and still -> calm. All joint speeds below are real speeds of the arm.
     speed: 1.0                     # 1 = as fast as the servos allow, 0.6 = calmer: SPEED=0.6 ./scripts/ibvs.sh
-    # The borders and the 9 gains were found by trial in a simulation of this arm (35000 runs of 8 s).
+    # The 9 gains were found by trial in a simulation of this arm (35000 runs of 8 s), the borders of
+    # still_fast and hand_accel so that an arm with play, a soft base or slow servos does not start to swing.
     near_far: [0.008, 0.034, 0.085]   # m between the object and where it should be: near, middle, far
-    still_fast: [0.02, 0.057, 0.16]   # m/s of the object: still, moving, moving fast
+    still_fast: [0.035, 0.09, 0.18]   # m/s of the object: still, moving, moving fast
     speed_rules: [0.6, 1.5, 2.1,   # gain (1/s) when near:   object still, moving, moving fast
                   2.4, 2.4, 2.7,   #             middle
                   2.4, 3.3, 3.6]   #             far
-    hand_accel: 0.66               # m/s^2: how suddenly the object may change its speed (Kalman filter)
+    hand_accel: 0.4                # m/s^2: how suddenly the object may change its speed (Kalman filter)
     max_joint_vel: 0.7             # rad/s (40 deg/s). The base servo is limited to 45 deg/s in the ESP32
     jog_acc: [1.4, 3.5, 3.5, 3.5, 3.5]   # rad/s^2 for J1..J5, just below the ESP32's limits. Arm swings: lower J1
     jog_scale: 3.85                # MoveIt Servo moves the arm at only 1/3.85 of the speed asked for (measured)
-    arm_lag: 0.08                  # s the real arm is behind the commanded joints
+    servo_speed: [45.0, 60.0, 90.0, 120.0, 120.0]     # deg/s and deg/s^2 of J1..J5 in the ESP32 (config.h,
+    servo_accel: [90.0, 240.0, 240.0, 240.0, 240.0]   # main.cpp). Change them here too, or the base swings
+    arm_lag: 0.06                  # s a servo is behind its signal
+    reach: [0.10, 0.42]            # m from the base: anything seen nearer / further is ignored
     still_radius: 0.008            # m: a moving object is only followed. It is grasped once it has stayed
     still_time: 1.5                # within 8 mm of one place for 1.5 s
     follow_height: 0.05            # m above the table where the object is held in follow mode
@@ -38,7 +42,8 @@ ibvs_node:
     object_width_m: 0.06
     range_max_age: 0.3
     target_timeout: 0.7
-    lost_hold: 2.0                 # wait still this long for a lost target before searching again
+    lost_hold: 2.0                 # wait still this long for a lost target,
+    look_time: 3.0                 # then this long at the search pose facing its place, before the base sweeps
     limit_margin: 0.08             # rad: joint near a limit stops pushing into it (else Servo halts the arm)
     blind_finish: 0.04             # lost within 4 cm of pre-grasp depth -> finish with the blind reach
 
@@ -54,7 +59,7 @@ ibvs_node:
     pose_tol: 0.03
     search_pose: [0.0, 0.0, 1.38, 0.0, 1.45]   # [J1..J5]; recorded with arm_teleop 2026-12-23
     place_pose: [-1.339, 0.639, 0.827, 0.0, 1.346]   # recorded with arm_teleop 2026-12-21
-    sweep_amplitude: 0.8           # rad, base sweep while searching
+    sweep_amplitude: 0.8           # rad, widest base sweep while searching (starts with 0.3)
     sweep_speed: 0.25              # rad/s peak while looking for the object
     # Settings per object class (YOLO name). height = centre above the table (m), grip = closing angle
     # in degrees as found with "6 <deg>" in arm_cli; optional min_z, back, right (m).

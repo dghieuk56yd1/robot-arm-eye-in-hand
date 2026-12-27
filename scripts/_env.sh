@@ -8,3 +8,8 @@ if [ -z "$RMW_IMPLEMENTATION" ] && [ -f /opt/ros/humble/lib/librmw_cyclonedds_cp
   export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 fi
 # (no ROS_LOCALHOST_ONLY: with CycloneDDS on Humble it breaks discovery unless loopback multicast is on)
+# Every laptop gets its own ROS network number (10-99): two laptops on the same WiFi with the same number
+# see each other's robot and both arms go wild. Set ROS_DOMAIN_ID yourself to connect laptops on purpose.
+if [ -z "$ROS_DOMAIN_ID" ] && [ -r /etc/machine-id ]; then
+  export ROS_DOMAIN_ID=$((16#$(head -c 4 /etc/machine-id) % 90 + 10))
+fi

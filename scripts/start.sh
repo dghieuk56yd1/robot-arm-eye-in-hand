@@ -33,6 +33,11 @@ trap 'exit 130' INT TERM
 echo "Đỡ tay robot khi khởi động. Đang bật:"
 run robot ./scripts/robot_real.sh
 wait_for robot "activated.*gripper_controller" 40 "kiểm tra cáp USB và nguồn ESP32"
+# lỗi của ESP32 (sụt nguồn, lỏng USB) hiện ngay ở cửa sổ này, vì lúc đó tay giật lung tung
+setsid bash -c 'tail -n 0 -F logs/robot.log 2>/dev/null |
+  grep --line-buffered -oE "ESP32 rebooted.*|No data from the ESP32.*|Serial read failed.*" |
+  while read -r l; do echo "!! $l"; done' &
+PIDS+=($!)
 run moveit ./scripts/moveit.sh
 wait_for moveit "You can start planning now" 60 "chạy lại ./scripts/build.sh"
 if [ -z "$NO_CAMERA" ]; then

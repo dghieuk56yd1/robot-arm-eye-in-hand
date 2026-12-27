@@ -3,7 +3,8 @@
 FuzzySpeed    fuzzy logic: far from the object or object running away -> fast, near and still -> calm
 MotionFilter  Kalman filter: where the object is on the table and how fast it moves, so that the arm
               aims at where the object will be instead of where the last picture showed it
-Both together need far less than 1 ms per step, on any laptop.
+ServoModel    where the servos really are while they run after the commanded joints
+All together need far less than 1 ms per step, on any laptop.
 """
 import math
 
@@ -49,6 +50,7 @@ class MotionFilter:
 
     def reset(self):
         self.t = None
+        self.count, self.first_t = 0, 0.0          # pictures that showed it at about this place, since when
         self.pos, self.vel = np.zeros(2), np.zeros(2)
         self.cov = np.zeros((2, 2))                # shared by x and y
         self.rest_at(np.zeros(2), math.inf)
@@ -61,6 +63,11 @@ class MotionFilter:
     def speed(self) -> float:
         return float(np.linalg.norm(self.vel))
 
+    @property
+    def sure(self) -> bool:
+        """Seen several times at the same place, not just a wrong detection in one or two pictures."""
+        return self.count >= 3 and self.t - self.first_t > 0.3
+
     def still_for(self, t: float) -> float:
         """Seconds the object has been lying at the same place at time `t`."""
         return max(t - self.rest_t, 0.0)
@@ -71,8 +78,11 @@ class MotionFilter:
         if self.t is not None and t <= self.t:
             return                                 # older than the last one
         dt = None if self.t is None else t - self.t
+        if dt is None or np.linalg.norm(pos - self.pos) > self.max_jump or (dt > 0.5 and not self.sure):
+            self.count, self.first_t = 0, t        # something new
+        self.count += 1
         if dt is None or dt > 1.0 or np.linalg.norm(pos - self.at(t)) > self.max_jump:
-            self.t, self.pos, self.vel = t, pos, np.zeros(2)      # first sight, or another object
+            self.t, self.pos, self.vel = t, pos, np.zeros(2)      # another object, or seen again after a while
             self.cov = np.diag([self.noise ** 2, 0.05 ** 2])
             self.rest_at(pos, t)
             return
@@ -92,3 +102,31 @@ class MotionFilter:
         """Expected position (x, y) at time `t`. `moving` 0..1: how much of its velocity to believe.
         A lost object is not followed further than 0.6 s."""
         return self.pos + self.vel * moving * float(np.clip(t - self.t, 0.0, 0.6))
+
+
+class ServoModel:
+    """Copy of the motion law in the ESP32 (motion.h). The servos follow the commanded joints with limited
+    speed and acceleration, at 40 deg/s the base is 0.2 s behind. With the command taken for the real pose,
+    the camera's own movement looked like a running object and the base swung to and fro after it."""
+
+    STEP = 0.01                                    # s, as in the ESP32
+
+    def __init__(self, max_speed, max_accel):
+        self.max_speed, self.max_accel = np.radians(max_speed), np.radians(max_accel)   # per joint
+        self.t = None
+
+    def update(self, t: float, command) -> np.ndarray:
+        """Joint positions (rad) at time `t`. `command`: where the ESP32 is told to go from now on."""
+        if self.t is None or not 0.0 <= t - self.t < 0.5:
+            self.t, self.pos, self.vel = t, np.array(command, dtype=float), np.zeros(len(command))
+        for _ in range(int((t - self.t) / self.STEP + 1e-6)):
+            self.t += self.STEP
+            left = self.goal - self.pos
+            wish = np.sign(left) * np.minimum(np.sqrt(2.0 * self.max_accel * np.abs(left)), self.max_speed)
+            dv = self.max_accel * self.STEP
+            vel = np.clip(wish, self.vel - dv, self.vel + dv)
+            there = (vel * left >= 0.0) & (np.abs(vel) * self.STEP >= np.abs(left))
+            self.vel = np.where(there, left / self.STEP, vel)
+            self.pos = np.where(there, self.goal, self.pos + vel * self.STEP)
+        self.goal = np.array(command, dtype=float)
+        return self.pos

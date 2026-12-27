@@ -69,7 +69,7 @@ Cắm thêm USB camera cổ tay vào laptop.
 **Tốc độ tự đổi (logic mờ + Kalman):** vật ở xa thì tay đi nhanh, tới gần thì đi chậm lại; vật chạy thì tay chạy theo, vật đứng yên khoảng 1,5 giây mới hạ xuống gắp. Phím 5 để xem riêng phần bám:
 1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
 2. Cầm vật, giơ thấp cách mặt bàn khoảng 3–8 cm, di chuyển sang trái, phải, ra, vào.
-3. Ra khỏi hình quá 2 giây thì tay tự về tư thế tìm và quét tìm lại.
+3. Mất vật quá 2 giây thì tay về tư thế tìm, nhìn về chỗ cũ thêm 3 giây rồi đế mới quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
 
 Trong mô phỏng, tay bám tốt tới khoảng 10–15 cm/giây; nhanh hơn nữa thì servo đế không theo kịp. Trên tay thật nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
 
@@ -117,6 +117,10 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `wrist camera not found` | cắm lại camera. Dùng camera khác: `VIDEO=/dev/video2 ./scripts/start.sh` |
 | `ESP32 rebooted (reason 9: BROWNOUT)` | nguồn servo yếu, hoặc chưa rút jumper 5V–V |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
+| Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
+| Đế quay lúc có khung đỏ lúc không | nhận dạng kém: thêm ánh sáng, train bằng ảnh của robot (mục 4) |
+| Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
+| `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |
 | Kẹp chưa tới vật | giảm `min_tool_z` bớt 0.005 |
 
