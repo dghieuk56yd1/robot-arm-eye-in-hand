@@ -44,7 +44,7 @@ Cắm thêm USB camera cổ tay vào laptop.
 
 ## 3. Chạy
 
-**Chỉ khi thay ESP32 mới hoặc calibrate lại servo:** nạp firmware. Robot giao kèm đã nạp sẵn.
+**Chỉ khi thay ESP32 mới, calibrate lại servo hoặc `test_servo.sh` báo firmware cũ:** nạp firmware. Robot giao kèm đã nạp sẵn.
 ```bash
 ./scripts/flash.sh
 ```
@@ -125,6 +125,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
+| Tay giật mà chưa rõ vì sao | tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera): nó cho biết lỗi ở servo, dây, nguồn hay ở phần camera |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, đo 5 V ở hàng V–G lúc tay chạy (phải ≥ 4,8 V, thấp hơn thì dùng dây nguồn to hơn), siết horn; vẫn bị thì thay servo đế |
 | `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |

@@ -9,7 +9,7 @@
 // at the current (rate-limited) position, so a crashed PC stops the arm where it is.
 // ESP32 -> PC:  "S,<q1>,...,<q6>\n"                    currently commanded joint positions (rad, after rate limit)
 //               "R,<range_m>\n"                        ultrasonic range in m (-1 = invalid)
-//               "K\n"                                  pong
+//               "K,<version>\n"                        pong with the version of this program
 //               "B,<reason>\n"                         just booted (esp_reset_reason(): 1 power-on,
 //                                                      3 software, 4 panic, 5-7 watchdog, 9 BROWNOUT)
 // Boot pose: the last pose is kept in flash (NVS). Opening the serial port resets the ESP32;
@@ -20,6 +20,8 @@
 #include <esp_system.h>
 #include "config.h"
 #include "motion.h"
+
+constexpr int VERSION = 3;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
 
 static Servo servos[NUM_JOINTS];
 static Preferences prefs;
@@ -44,6 +46,8 @@ static bool cmd_seen = false;     // watchdog armed after the first J
 static bool holding = false;      // set by H (ros2_control on_deactivate)
 static bool attached = false;
 static bool wd_tripped = false;
+constexpr uint32_t STEP_US = 1000000 / SERVO_FREQ_HZ;
+static uint32_t next_step_us = 0;
 
 // ---------------- servo helpers ----------------
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -67,6 +71,7 @@ static void attach_all() {
   // The library starts with 10 bit pulses: steps of 19.5 us = 2 deg, the arm moved like on stairs and shook.
   // 16 bit: 0.03 deg. Only works after attach(), and for all servos before the first pulse (shared timers).
   for (int i = 0; i < NUM_JOINTS; ++i) servos[i].setTimerWidth(16);
+  next_step_us = micros() + STEP_US / 2;  // the pulses start now: step halfway between two of them
   attached = true;
 }
 
@@ -91,8 +96,8 @@ static void write_servo(int i, float deg) {
 
 // ---------------- HC-SR04 (pulseIn, same as the classic test sketch) ----------------
 // The interrupt version read -1 on this module while a plain pulseIn sketch worked.
-// pulseIn blocks at most US_ECHO_TIMEOUT_US (~15 ms) every US_PERIOD_MS (50 ms); servo
-// steps are time based and the UART buffers incoming J lines meanwhile.
+// pulseIn blocks at most US_ECHO_TIMEOUT_US (~15 ms): started right after a servo step it is over
+// before the next one (20 ms). The UART buffers incoming J lines meanwhile.
 constexpr uint32_t US_ECHO_TIMEOUT_US = 15000;  // 15 ms ~ 2.5 m
 
 static float range_hist[3] = {-1, -1, -1};
@@ -171,7 +176,7 @@ static size_t line_len = 0;
 
 static void handle_line(char *line) {
   switch (line[0]) {
-    case 'P': Serial.print("K\n"); return;
+    case 'P': Serial.printf("K,%d\n", VERSION); return;
     case 'H': holding = true; freeze_targets(); save_pose(true); return;
     case 'E': holding = false; attach_all(); last_cmd_ms = millis(); return;
     case 'D': freeze_targets(); save_pose(true); detach_all(); return;
@@ -212,20 +217,22 @@ static void serial_update() {
 }
 
 // ---------------- motion (rate limited) ----------------
-static void servo_update() {
-  static uint32_t last_us = micros();
+// One step per servo pulse (20 ms), at even times. With the echo wait in between, the steps were up to
+// 50 % too long or too short, and the arm shook while it moved. -> true right after a step
+static bool servo_update() {
   const uint32_t now = micros();
-  const float dt = (now - last_us) / 1e6f;
-  if (dt < 0.01f) return;  // 100 Hz
-  last_us = now;
+  if ((int32_t)(now - next_step_us) < 0) return false;
+  while ((int32_t)(now - next_step_us) >= 0) next_step_us += STEP_US;
 
-  if (!attached) return;
+  if (!attached) return true;
   for (int i = 0; i < NUM_JOINTS; ++i) {
     const float vmax = i == 0 ? min(SERVOS[i].max_speed_dps, BASE_MAX_DPS) : SERVOS[i].max_speed_dps;
-    smooth_step(target_deg[i], vmax, i == 0 ? BASE_ACC_DPS2 : JOINT_ACC_DPS2, dt, current_deg[i], vel_dps[i]);
+    const float acc = i == 0 ? BASE_ACC_DPS2 : JOINT_ACC_DPS2;
+    for (int k = 0; k < 2; ++k) smooth_step(target_deg[i], vmax, acc, STEP_US / 2e6f, current_deg[i], vel_dps[i]);
     write_servo(i, current_deg[i]);
   }
   rtc_store();
+  return true;
 }
 
 static void state_update() {
@@ -280,8 +287,7 @@ void loop() {
     save_pose(true);
     wd_tripped = true;
   }
-  servo_update();
-  ultrasonic_update();
+  if (servo_update()) ultrasonic_update();
   state_update();
   pose_save_update();
 }

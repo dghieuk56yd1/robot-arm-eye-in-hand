@@ -88,6 +88,7 @@ class Arm:
         self.q = [0.0] * N
         self.state = None
         self.range = None
+        self.version = None  # of the program on the ESP32; None = no answer, 0 = older than version 3
         self.running = True
         self.lock = threading.Lock()
         self.active = False  # keep-alive only after the first command
@@ -114,6 +115,8 @@ class Arm:
                         self.state = [math.degrees(float(v)) for v in text[2:].split(",")]
                     elif text.startswith("R,"):
                         self.range = float(text[2:])
+                    elif text.startswith("K"):
+                        self.version = int(text[2:] or 0)
                 except ValueError:
                     pass
 
@@ -127,6 +130,12 @@ class Arm:
                 self.enabled = True
             self.ser.write(cmd.encode())
         self.active = True
+
+    def ask_version(self):
+        with self.lock:
+            self.ser.write(b"P\n")
+        time.sleep(0.3)
+        return self.version
 
     def relax(self):
         self.active = False
