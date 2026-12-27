@@ -5,11 +5,24 @@ ibvs_node:
     rate: 30.0
     auto_start: true
 
-    gain: 0.5                      # lower = calmer close to the object (image Jacobian grows as 1/Z)
+    # How fast ALIGN / APPROACH / FOLLOW go: fuzzy logic (arm_ibvs/speed.py). Far from the object, or object
+    # running away -> fast; near and still -> calm. All joint speeds below are real speeds of the arm.
+    speed: 1.0                     # 1 = as fast as the servos allow, 0.6 = calmer: SPEED=0.6 ./scripts/ibvs.sh
+    # The borders and the 9 gains were found by trial in a simulation of this arm (35000 runs of 8 s).
+    near_far: [0.008, 0.034, 0.085]   # m between the object and where it should be: near, middle, far
+    still_fast: [0.02, 0.057, 0.16]   # m/s of the object: still, moving, moving fast
+    speed_rules: [0.6, 1.5, 2.1,   # gain (1/s) when near:   object still, moving, moving fast
+                  2.4, 2.4, 2.7,   #             middle
+                  2.4, 3.3, 3.6]   #             far
+    hand_accel: 0.66               # m/s^2: how suddenly the object may change its speed (Kalman filter)
+    max_joint_vel: 0.7             # rad/s (40 deg/s). The base servo is limited to 45 deg/s in the ESP32
+    jog_acc: [1.4, 3.5, 3.5, 3.5, 3.5]   # rad/s^2 for J1..J5, just below the ESP32's limits. Arm swings: lower J1
+    jog_scale: 3.85                # MoveIt Servo moves the arm at only 1/3.85 of the speed asked for (measured)
+    arm_lag: 0.08                  # s the real arm is behind the commanded joints
+    still_radius: 0.008            # m: a moving object is only followed. It is grasped once it has stayed
+    still_time: 1.5                # within 8 mm of one place for 1.5 s
+    follow_height: 0.05            # m above the table where the object is held in follow mode
     damping: 0.03
-    max_joint_vel: 0.4
-    jog_scale: 3.5                 # Servo filters and re-reads its own steps: the arm really moves at only ~1/4 of
-                                   # the asked speed (measured). Lower = slower and calmer: SPEED=2 ./scripts/ibvs.sh
     target_offset_px: [85.7, 95.4] # object pixel (405, 335) - principal point, measured 2026-12-23 at pre-grasp
                                    # (gripper 11 cm straight above the bottle, real arm)
     grasp_back: 0.025              # m closer to the base than the taught point (was gripping the bottle neck).
@@ -32,7 +45,6 @@ ibvs_node:
     reach_distance: 0.11           # blind move straight down the gripper axis: pre-grasp -> grasp (11 cm)
     reach_speed: 0.04              # m/s peak on the way down (smooth start and stop)
     use_wrist_roll: true           # joint4 turns the fingers up to ~25 deg to follow a lying bottle; WRIST=0 = off
-    jog_filter: 0.35               # 1 = none, lower = smoother but later IBVS motion
     min_tool_z: 0.020              # m: REACH never takes the finger tips lower than this (kinematic height).
                                    # The real shoulder sags: 2 deg = 8 mm lower. Try: MIN_Z=0.025 ./scripts/ibvs.sh
     lift_distance: 0.08

@@ -12,4 +12,3 @@ runs/
 logs/
 *.pt.tmp
 *_openvino_model/
-voice_model/

@@ -8,7 +8,8 @@ Camera twist v_c = (v, w) in the optical frame:
          [ 0,  -1/Z,  y/Z,  1+y^2,  -x*y,     -x],
          [ 0,    0,   -1,   -y*Z,    x*Z,      0]]
 Joint law (eye-in-hand, 5-DOF => least squares):
-  q_dot = -lambda * (W L J_c)^+ W e
+  q_dot = -(W L J_c)^+ W (lambda * e - L_v v_o)
+lambda comes from the fuzzy rules in speed.py, v_o = speed of the object itself (0 when it lies still).
 J_c = camera Jacobian expressed in the optical frame. W selects which features are servoed
 (W_z = 0 while aligning, 1 while approaching).
 """
@@ -52,17 +53,26 @@ def ibvs_joint_velocity(
     s: np.ndarray, s_star: np.ndarray, j_cam: np.ndarray, gain: float,
     weights: Tuple[float, float, float] = (1.0, 1.0, 1.0), damping: float = 0.02,
     max_vel: float = 0.5, q=None, lower=None, upper=None, margin: float = 0.08,
+    v_obj=None, posture=None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Return (q_dot, e). `j_cam` is 6xN in the optical frame. With q/lower/upper, joints at a
-    limit are left out (see avoid_limits)."""
+    limit are left out (see avoid_limits). `v_obj` (m/s, optical frame): the object's own speed.
+    `posture` (rad/s): joint motion wanted besides, done only as far as it does not disturb the image."""
     e = s - s_star
     w = np.diag(weights)
-    task = w @ interaction_matrix(*s) @ j_cam          # 3xN
+    lx = interaction_matrix(*s)
+    task = w @ lx @ j_cam                              # 3xN
+    want = -gain * e if v_obj is None else lx[:, :3] @ np.asarray(v_obj, dtype=float) - gain * e
 
     def solve(mask):
         out = np.zeros(j_cam.shape[1])
         if mask.any():
-            out[mask] = -gain * dls_pinv(task[:, mask], damping) @ (w @ e)
+            a = task[:, mask]
+            pinv = dls_pinv(a, damping)
+            out[mask] = pinv @ (w @ want)
+            if posture is not None:
+                rest = np.asarray(posture, dtype=float)[mask]
+                out[mask] += rest - pinv @ (a @ rest)
         return out
 
     q_dot = avoid_limits(solve, j_cam.shape[1], q, lower, upper, margin)

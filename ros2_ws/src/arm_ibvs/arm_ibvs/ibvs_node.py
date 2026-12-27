@@ -2,10 +2,13 @@
 
 SEARCH -> ALIGN (centre target) -> APPROACH (IBVS incl. depth) -> REACH (blind move along
 tool z) -> GRASP -> LIFT -> PLACE -> RELEASE -> SEARCH
+FOLLOW (follow:=true): only keep the object in the middle of the image, e.g. held in a hand.
+How fast ALIGN, APPROACH and FOLLOW go is decided by the fuzzy rules in speed.py.
 """
 import math
 import time
 import xml.etree.ElementTree as ET
+from collections import deque
 from enum import Enum
 
 import numpy as np
@@ -15,6 +18,7 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
+from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, JointState, Range
 from std_msgs.msg import Float64MultiArray, String
 from std_srvs.srv import Trigger
@@ -24,6 +28,7 @@ from vision_msgs.msg import Detection2D
 from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, mean_axis, parse_objects
 from arm_ibvs.kinematics import Chain
 from arm_ibvs.planner import jaw_yaw, plan_line, plan_twist, time_path, wrap_half
+from arm_ibvs.speed import FuzzySpeed, MotionFilter
 
 
 class S(Enum):
@@ -39,7 +44,10 @@ class S(Enum):
     PLACE = 8
     RELEASE = 9
     IDLE = 10
-    HOME = 12
+    FOLLOW = 12
+
+
+JOGGING = (S.ALIGN, S.APPROACH, S.FOLLOW)    # states that move the arm through MoveIt Servo
 
 
 class IbvsNode(Node):
@@ -54,9 +62,21 @@ class IbvsNode(Node):
         d("rate", 30.0)
         d("auto_start", True)
         # IBVS
-        d("gain", 0.8)
         d("damping", 0.03)
-        d("max_joint_vel", 0.6)
+        # speed: fuzzy rules, see speed.py
+        d("speed", 1.0)                        # 1 = as below, 0.6 = everything calmer (never above 1)
+        d("near_far", [0.008, 0.034, 0.085])   # m between object and aim: near, middle, far
+        d("still_fast", [0.02, 0.057, 0.16])   # m/s of the object: still, moving, moving fast
+        d("speed_rules", [0.6, 1.5, 2.1, 2.4, 2.4, 2.7, 2.4, 3.3, 3.6])   # gain (1/s) of the 9 rules
+        d("hand_accel", 0.66)                  # m/s^2: how suddenly the object may change its speed
+        d("max_joint_vel", 0.7)                # rad/s, the base servo cannot do more than 0.78
+        d("jog_acc", [1.4, 3.5, 3.5, 3.5, 3.5])   # rad/s^2 per joint, just below the limits in the ESP32
+        d("jog_scale", 3.85)                   # Servo moves the arm at only 1/3.85 of the speed asked for
+        d("arm_lag", 0.08)                     # s the real arm is behind /joint_states
+        d("still_radius", 0.008)               # m: only an object that stays within this distance ...
+        d("still_time", 1.5)                   # s: ... for this long is grasped (a hand also pauses)
+        d("follow", False)                     # only follow the object, never go down to grasp it
+        d("follow_height", 0.05)               # m above the table: about where a hand holds it
         d("target_offset_px", [0.0, 0.0])      # desired target pixel = principal point + offset
         d("grasp_back", 0.0)                   # m: grasp this much closer to the base than taught
         d("grasp_right", 0.0)                  # m: ... and this much to the right (seen from the base)
@@ -74,11 +94,9 @@ class IbvsNode(Node):
         d("limit_margin", 0.08)
         d("goto_max_vel", 0.5)                 # rad/s peak, search / place moves
         d("goto_max_acc", 0.8)                 # rad/s^2 peak, search / place moves
-        d("jog_scale", 1.0)                    # Servo moves slower than asked: ask for more
         d("goto_timeout", 40.0)                # s to reach the search pose before searching anyway
         d("min_tool_z", 0.020)                 # m: REACH never takes the finger tips lower than this
         d("use_wrist_roll", True)              # turn the fingers with joint4 to follow a lying bottle
-        d("jog_filter", 0.35)                  # 1 = none, lower = smoother but later IBVS motion
         # motions
         d("reach_distance", 0.05)              # blind move along tool z after APPROACH
         d("reach_speed", 0.03)
@@ -94,10 +112,6 @@ class IbvsNode(Node):
         d("objects", [""])                     # per class: "bottle height=0.02 grip=57 min_z=.. back=.. right=.."
         d("overrides", [""])                   # names set on the command line: win over the table
         d("gripper_wait", 1.0)
-        # command mode (voice): wait for "pick <class>" | "stop" | "home" | "open" on /arm/command,
-        # keep picking that object (search again after every place) until "home", "stop" or another "pick"
-        d("wait_command", False)
-        d("find_notice", 30.0)                 # s without seeing the named object before saying so
         # topics
         d("trajectory_topic", "/arm_controller/joint_trajectory")
         d("jog_topic", "/servo_node/delta_joint_cmds")
@@ -111,7 +125,17 @@ class IbvsNode(Node):
         self.cls = ""
         self.arm_joints = list(g("arm_joints"))
         self.ibvs_joints = [j for j in self.arm_joints if j not in g("locked_joints")]
+        self.jog_acc = np.array([a for j, a in zip(self.arm_joints, g("jog_acc")) if j in self.ibvs_joints])
+        self.follow = bool(g("follow"))
+        self.speed = float(np.clip(g("speed"), 0.2, 1.0))
+        if g("speed") > 1.0:
+            self.get_logger().warn("speed above 1 is not used: 1 is already as fast as the servos can")
+        self.fuzzy = FuzzySpeed(g("near_far"), g("still_fast"), g("speed_rules"))
+        # where the object is on the table and how fast it moves
+        self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"))
         self.q = {}
+        self.q_hist = deque(maxlen=100)        # (time, joint positions) of the last 2 s
+        self.q_img = {}                        # joint positions when the last picture was taken
         self.cam_chain = None
         self.tool_chain = None
         self.fx = self.fy = None
@@ -127,7 +151,7 @@ class IbvsNode(Node):
         self.path, self.path_goal = [], None
         self.axis, self.axis_t = [], -1.0      # directions of the object on the table
         self.twist_down = self.twist_pose = None
-        self.jog_f = None                      # low-pass filtered IBVS joint velocity
+        self.qd_now = np.zeros(len(self.ibvs_joints))      # rad/s the arm is told to move at
         self.servo_started = False
         self.pose_err = 0.0
         self.qd = {}
@@ -137,11 +161,7 @@ class IbvsNode(Node):
         self.sweep_side = 1.0
         self.limits = {}
         self.range_hist = []
-        self.command_mode = bool(g("wait_command"))
-        self.enabled = bool(g("auto_start")) and not self.command_mode
-        self.want = ""                         # only this class may be picked ("" = any)
-        self.find_t0 = 0.0                     # looking since; inf = already said "not seen"
-        self.next_cmd = ""                     # command to run once the object in the gripper is placed
+        self.enabled = bool(g("auto_start"))
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/robot_description", self.on_urdf, latched)
@@ -155,11 +175,6 @@ class IbvsNode(Node):
         self.pub_traj = self.create_publisher(JointTrajectory, g("trajectory_topic"), 10)
         self.pub_grip = self.create_publisher(Float64MultiArray, g("gripper_topic"), 10)
         self.pub_state = self.create_publisher(String, "/ibvs/state", 10)
-        self.pub_want = self.create_publisher(String, "/vision/wanted", latched)
-        self.pub_want.publish(String(data=""))
-        self.pub_say = self.create_publisher(String, "/arm/say", 10)
-        if self.command_mode:
-            self.create_subscription(String, "/arm/command", self.on_command, 10)
         self.servo_cli = self.create_client(Trigger, g("start_servo_service"))
         self.create_service(Trigger, "~/start", self.srv_start)
         self.create_service(Trigger, "~/stop", self.srv_stop)
@@ -188,22 +203,24 @@ class IbvsNode(Node):
             self.q[n] = p
         for n, v in zip(msg.name, msg.velocity):
             self.qd[n] = v
+        self.q_hist.append((self.now(), dict(self.q)))
 
     def on_info(self, msg: CameraInfo):
         if msg.k[0] > 0:
             self.fx, self.fy, self.cx, self.cy = msg.k[0], msg.k[4], msg.k[2], msg.k[5]
 
     def on_target(self, msg: Detection2D):
-        if self.want and not (msg.results and msg.results[0].hypothesis.class_id == self.want):
-            return                             # still the previous object: YOLO has not switched yet
         # the class is fixed while the arm is grasping / carrying
         if msg.results and self.state in (S.WAIT, S.IDLE, S.SEARCH_GOTO, S.SEARCH_SWEEP, S.ALIGN):
             cls = msg.results[0].hypothesis.class_id
             if cls != self.cls:
                 self.cls = cls
+                self.track.reset()             # other object, other height
+                self.target = None
                 self.get_logger().info(f"target is '{cls}': {self.objects.get(cls, 'default settings')}")
-        self.target = msg
-        self.target_t = self.now()
+        if self.ready() and self.locate(msg):
+            self.target = msg
+            self.target_t = self.now()
 
     def on_range(self, msg: Range):
         if math.isfinite(msg.range) and msg.min_range <= msg.range <= msg.max_range:
@@ -218,68 +235,40 @@ class IbvsNode(Node):
         return res
 
     def srv_stop(self, _req, res):
-        self.halt()
+        self.enabled = False
+        self.stop()
+        self.hold()
+        self.set_state(S.IDLE)
         res.success = True
         return res
 
-    def halt(self):
-        """Stop moving, keep the gripper as it is, wait for the next command."""
-        self.enabled = False
-        self.next_cmd = ""
-        self.stop()
-        self.hold()
-        self.set_state(S.IDLE)
+    def locate(self, msg: Detection2D) -> bool:
+        """Put the detection on the table with the arm pose at the moment the picture was taken (the
+        arm has moved on since) and feed it to the motion filter. False if it is not on the table."""
+        now, t = self.now(), Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
+        if not 0.0 <= now - t <= 0.5:
+            t = now - 0.1                      # camera driver without a usable time stamp
+        self.q_img = self.pose_at(t - self.g("arm_lag"))
+        c = msg.bbox.center.position
+        cam = self.cam_chain.fk(self.q_img)
+        ray = cam[:3, :3] @ np.array([(c.x - self.cx) / self.fx, (c.y - self.cy) / self.fy, 1.0])
+        z = (self.height() - cam[2, 3]) / ray[2] if ray[2] < -1e-3 else -1.0
+        if not 0.02 < z < 1.0:
+            return False
+        self.track.update(t, (cam[:3, 3] + z * ray)[:2])
+        return True
 
-    def say(self, text: str):
-        """Short message for the person at the robot (shown by the voice node)."""
-        self.get_logger().info(text)
-        self.pub_say.publish(String(data=text))
-
-    def finish(self, text: str):
-        self.enabled = False
-        self.set_state(S.IDLE)
-        self.say(text)
-
-    def start_command(self, verb: str, cls: str):
-        self.next_cmd = ""
-        self.stop()
-        self.hold()
-        self.enabled = True
-        if verb == "home":
-            self.set_state(S.HOME)
-            self.say("Đang về home")
-            return
-        self.want = self.cls = cls
-        self.target = None
-        self.pub_want.publish(String(data=cls))
-        self.gripper(self.g("gripper_open"))
-        self.find_t0 = self.now()
-        self.set_state(S.SEARCH_GOTO)
-        self.say(f"Đang tìm: {cls}")
-
-    def on_command(self, msg: String):
-        verb, _, cls = msg.data.strip().partition(" ")
-        if verb == "stop":
-            self.halt()
-            self.say("Đã dừng")
-        elif not self.ready():
-            self.say("Robot chưa sẵn sàng, thử lại sau vài giây")
-        elif verb == "pick" and cls not in self.objects:
-            self.say(f"Chưa có thông số gắp cho '{cls}' trong ibvs.yaml")
-        elif verb in ("pick", "home"):
-            if self.enabled and self.state in (S.TWIST, S.REACH, S.GRASP, S.LIFT, S.PLACE, S.RELEASE):
-                # fingers around the object or holding it: turning away now would knock or drop it
-                self.next_cmd = msg.data.strip()
-                self.say("Đặt vật xong sẽ " + (f"chuyển sang: {cls}" if verb == "pick" else "về home"))
-            elif verb == "pick" and self.enabled and cls == self.want and self.state != S.HOME:
-                self.say(f"Đang gắp: {cls}")
-            else:
-                self.start_command(verb, cls)
-        elif self.enabled:
-            self.say("Đang bận, nói 'dừng lại' trước")
-        elif verb == "open":
-            self.gripper(self.g("gripper_open"))
-            self.say("Đã mở kẹp")
+    def pose_at(self, t: float) -> dict:
+        """Joint positions at time `t`, between the two nearest /joint_states."""
+        before = None
+        for after in reversed(self.q_hist):
+            if after[0] <= t:
+                if before is None:
+                    return after[1]
+                k = (t - after[0]) / max(before[0] - after[0], 1e-6)
+                return {n: v + k * (before[1][n] - v) for n, v in after[1].items()}
+            before = after
+        return before[1] if before else self.q
 
     # ------------------------------------------------------------------ helpers
     def set_state(self, s: S):
@@ -296,45 +285,50 @@ class IbvsNode(Node):
     def target_fresh(self) -> bool:
         return self.target is not None and self.now() - self.target_t < self.g("target_timeout")
 
-    def depth(self) -> float:
-        """Depth Z of the target along the optical axis.
+    def height(self) -> float:
+        """Height of the object's centre above the table."""
+        return self.g("follow_height") if self.follow else self.obj("height", "object_height")
 
-        plane (default): intersect the camera ray through the target pixel with the table plane
-        at the object's height, using the arm's forward kinematics. Smooth and drift-free once
-        the joints are calibrated. The sonar looks at the table at a slant beside the object and
-        jumped 0.19 -> 1.1 m, which made APPROACH diverge.
-        sonar: median of the last HC-SR04 readings (fallback: bbox size)."""
-        if self.g("depth_source") == "plane":
-            t = self.target.bbox.center.position
-            T = self.cam_chain.fk(self.q)
-            d = T[:3, :3] @ np.array([(t.x - self.cx) / self.fx, (t.y - self.cy) / self.fy, 1.0])
-            if d[2] < -1e-3:
-                z = (self.obj("height", "object_height") - T[2, 3]) / d[2]
-                if 0.02 < z < 1.0:
-                    return float(z)
-        elif self.now() - self.range_t < self.g("range_max_age") and self.range_hist:
-            return float(np.median(self.range_hist))
-        # fallback: pinhole size model
-        w = max(self.target.bbox.size_x, 1.0)
-        return self.fx * self.g("object_width_m") / w
+    def view(self) -> np.ndarray:
+        """The object as the camera sees it from the current pose: [x, y, Z], x and y normalized image
+        coordinates, Z depth along the optical axis (m).
 
-    def depth_left(self):
-        """Depth still to go down to the pre-grasp depth, or None without a usable estimate."""
-        if self.target is None:
-            return None
-        return self.depth() - self.g("grasp_depth")
+        depth_source plane (default): from its place on the table and the arm's forward kinematics.
+        Smooth and drift-free once the joints are calibrated, and right even between two pictures
+        while the arm or the object moves.
+        depth_source sonar: Z = median of the last HC-SR04 readings (fallback: bbox size). It looks at
+        the table at a slant beside the object and jumped 0.19 -> 1.1 m, which made APPROACH diverge."""
+        # where it will be when the arm gets there
+        p = self.track.at(self.now() + self.g("arm_lag"), self.fuzzy.moving(self.track.speed))
+        cam = self.cam_chain.fk(self.q)
+        c = cam[:3, :3].T @ (np.array([p[0], p[1], self.height()]) - cam[:3, 3])
+        z = max(float(c[2]), 0.02)
+        s = np.array([c[0] / z, c[1] / z, z])
+        if self.g("depth_source") == "sonar":
+            if self.now() - self.range_t < self.g("range_max_age") and self.range_hist:
+                s[2] = float(np.median(self.range_hist))
+            else:
+                s[2] = self.fx * self.g("object_width_m") / max(self.target.bbox.size_x, 1.0)
+        return s
 
-    def features(self):
-        t = self.target.bbox.center.position
+    def goal_view(self) -> np.ndarray:
+        """Where the object should be in the image, and at which depth."""
+        if self.follow:
+            return np.array([0.0, 0.0, self.g("grasp_depth")])
         off = self.g("target_offset_px")
-        x = (t.x - self.cx) / self.fx
-        y = (t.y - self.cy) / self.fy
         # image up = away from the base, image right = right seen from the base: moving the gripper
         # back / right moves the object up / left in the image, by shift / Z*
         z_star = self.g("grasp_depth")
         x_star = off[0] / self.fx - self.obj("right", "grasp_right") / z_star
         y_star = off[1] / self.fy - self.obj("back", "grasp_back") / z_star
-        return np.array([x, y, self.depth()]), np.array([x_star, y_star, self.g("grasp_depth")])
+        return np.array([x_star, y_star, z_star])
+
+    def drive(self, qd):
+        """Jog the IBVS joints at `qd` (rad/s), changing the speed no faster than the arm can."""
+        change = np.asarray(qd, dtype=float) - self.qd_now
+        room = self.speed * self.jog_acc / self.g("rate")
+        self.qd_now = self.qd_now + change * min(1.0, float(np.min(room / np.maximum(np.abs(change), 1e-9))))
+        self.jog(self.ibvs_joints, self.qd_now)
 
     def jog(self, names, vels):
         if not self.jogging and not any(abs(v) > 1e-6 for v in vels):
@@ -349,11 +343,21 @@ class IbvsNode(Node):
         self.pub_jog.publish(m)
 
     def stop(self):
-        """Stop a jog that is still running. Never send zero jogs to an idle Servo: it answers with
-        the position of its LAST jog, which after a trajectory threw the base back at full speed."""
+        """Slow down and stop a jog; call it every step until `jogging` is False. Never send zero jogs
+        to an idle Servo: it answers with the position of its LAST jog, which after a trajectory threw
+        the base back at full speed."""
         if self.jogging and self.now() - self.last_jog < 0.15:
-            self.jog(self.arm_joints, [0.0] * len(self.arm_joints))
-        self.jogging = False
+            self.drive(np.zeros(len(self.ibvs_joints)))
+        else:
+            self.jogging = False
+            self.qd_now = np.zeros(len(self.ibvs_joints))
+
+    def halt(self):
+        """Ctrl+C: come to rest softly before the program ends."""
+        self.hold()
+        while self.jogging:
+            self.stop()
+            time.sleep(1.0 / self.g("rate"))
 
     def send_trajectory(self, pose, duration: float):
         """One smooth move (starts and ends at rest) executed by the trajectory controller."""
@@ -435,7 +439,7 @@ class IbvsNode(Node):
         if self.target_t == self.axis_t or not math.isfinite(c.theta):
             return
         self.axis_t = self.target_t
-        a = ground_axis(self.cam_chain.fk(self.q), (c.position.x - self.cx) / self.fx,
+        a = ground_axis(self.cam_chain.fk(self.q_img), (c.position.x - self.cx) / self.fx,
                         (c.position.y - self.cy) / self.fy, c.theta, self.obj("height", "object_height"))
         if a is not None:
             self.axis = (self.axis + [a])[-15:]
@@ -517,14 +521,12 @@ class IbvsNode(Node):
                 self.servo_started = True
                 self.get_logger().info("MoveIt Servo start requested")
             return
+        if self.state not in JOGGING:
+            self.stop()                            # let a jog run out softly
         if not self.enabled or not self.ready():
             return
 
         st, t_in = self.state, self.now() - self.state_t
-        if self.command_mode and st in (S.SEARCH_GOTO, S.SEARCH_SWEEP) \
-                and self.now() - self.find_t0 > self.g("find_notice"):
-            self.find_t0 = math.inf
-            self.say(f"Chưa thấy: {self.want}, vẫn đang tìm. Nói 'về home' để kết thúc")
 
         if st in (S.WAIT, S.IDLE):
             if self.enabled and st == S.WAIT:
@@ -538,9 +540,9 @@ class IbvsNode(Node):
                                        f"target {'seen' if self.target_fresh() else 'not seen'}")
             # close enough and the object is already in view: start aligning; a joint that
             # cannot quite reach the pose (servo deadband, Servo halt) no longer blocks here
-            if self.target_fresh() and (reached or self.pose_err < 0.15):
+            if self.target_fresh() and (reached or self.pose_err < 0.15 or self.follow):
                 self.hold()
-                self.set_state(S.ALIGN)
+                self.set_state(S.FOLLOW if self.follow else S.ALIGN)
             elif reached or t_in > self.g("goto_timeout"):
                 self.hold()
                 self.set_state(S.SEARCH_SWEEP)
@@ -548,23 +550,26 @@ class IbvsNode(Node):
         elif st == S.SEARCH_SWEEP:
             if self.target_fresh():
                 self.hold()
-                self.set_state(S.ALIGN)
+                self.set_state(S.FOLLOW if self.follow else S.ALIGN)
                 return
             goal = list(self.g("search_pose"))
             goal[0] += self.sweep_side * self.g("sweep_amplitude")
             if self.goto_pose(goal, self.g("sweep_speed")):
                 self.sweep_side = -self.sweep_side
 
-        elif st == S.ALIGN and t_in < 0.6:
-            self.jog_f, self.axis = None, []       # let the arm come to rest first
+        elif st in (S.ALIGN, S.FOLLOW) and t_in < 0.6:
+            self.axis = []                         # let the arm come to rest first
 
-        elif st in (S.ALIGN, S.APPROACH):
+        elif st in JOGGING:
+            goal = self.goal_view()
             if not self.target_fresh():
-                # YOLO drops the object for a moment (edge of the image, blur): hold still and
-                # wait; go back to searching only if it stays lost
+                # YOLO drops the object for a moment (edge of the image, blur): stop and wait;
+                # go back to searching only if it stays lost
                 self.stop()
-                left = self.depth_left()
-                if st == S.APPROACH and left is not None and left < self.g("blind_finish"):
+                if self.jogging:
+                    return                         # still slowing down
+                left = self.view()[2] - goal[2] if self.target is not None else math.inf
+                if st == S.APPROACH and left < self.g("blind_finish"):
                     # close above the object, it slipped out of the image: finish blind
                     dist = self.g("reach_distance") + max(left, 0.0)
                     self.get_logger().warn(f"target lost {left * 100:.1f} cm above pre-grasp -> "
@@ -575,21 +580,32 @@ class IbvsNode(Node):
                     self.get_logger().warn(f"target lost in {st.name} -> back to the search pose")
                     self.set_state(S.SEARCH_GOTO)
                 return
-            s, s_star = self.features()
-            weights = (1.0, 1.0, 0.0) if st == S.ALIGN else (1.0, 1.0, 1.0)
+            s = self.view()
+            weights = (1.0, 1.0, 1.0) if st == S.APPROACH else (1.0, 1.0, 0.0)
+            # far away or running object -> fast, near and still -> calm
+            e = (s - goal) * weights
+            distance = float(np.linalg.norm([e[0] * s[2], e[1] * s[2], e[2]]))
+            gain = self.fuzzy(distance, self.track.speed)
+            v_table = np.append(self.track.vel * self.fuzzy.moving(self.track.speed), 0.0)
+            v_obj = self.cam_chain.fk(self.q)[:3, :3].T @ v_table
+            posture = None
+            if st == S.FOLLOW:                     # stay near the search pose, only the base turns freely
+                rest = dict(zip(self.arm_joints, self.g("search_pose")))
+                posture = [0.0 if j == "joint1" else rest[j] - self.q[j] for j in self.ibvs_joints]
             jc = self.cam_chain.jacobian(self.q, self.ibvs_joints, frame="tip")
             q, lo, hi = self.limit_arrays(self.ibvs_joints)
-            qd, e = ibvs_joint_velocity(s, s_star, jc, self.g("gain"), weights,
-                                        self.g("damping"), self.g("max_joint_vel"),
-                                        q, lo, hi, self.g("limit_margin"))
-            self.jog_f = qd if self.jog_f is None else self.jog_f + self.g("jog_filter") * (qd - self.jog_f)
-            self.jog(self.ibvs_joints, self.jog_f)
+            qd, e = ibvs_joint_velocity(s, goal, jc, self.speed * gain, weights, self.g("damping"),
+                                        self.speed * self.g("max_joint_vel"), q, lo, hi,
+                                        self.g("limit_margin"), v_obj, posture)
+            self.drive(qd)
             self.add_axis_sample()
 
-            centred = abs(e[0]) < self.g("align_tol") and abs(e[1]) < self.g("align_tol")
+            centred = (abs(e[0]) < self.g("align_tol") and abs(e[1]) < self.g("align_tol")
+                       and self.track.still_for(self.now()) > self.g("still_time"))
             if t_in % 1.0 < 1.0 / self.g("rate"):
-                self.get_logger().info(f"{st.name}: err x {e[0]:+.3f} y {e[1]:+.3f} depth {e[2]:+.3f} m "
-                                       f"(Z {self.depth():.3f}, sonar {(self.range or -1.0):.3f})")
+                self.get_logger().info(f"{st.name}: {distance * 100:.1f} cm to go, object moves "
+                                       f"{self.track.speed * 100:.0f} cm/s -> gain {gain:.1f} (err x {e[0]:+.3f} "
+                                       f"y {e[1]:+.3f} depth {e[2]:+.3f} m, Z {s[2]:.3f})")
             self.align_count = self.align_count + 1 if centred else 0
             if st == S.ALIGN and self.align_count >= self.g("align_cycles"):
                 self.set_state(S.APPROACH)
@@ -628,18 +644,7 @@ class IbvsNode(Node):
             self.stop()
             if t_in > self.g("gripper_wait"):
                 self.target = None
-                self.find_t0 = self.now()
-                if self.command_mode:
-                    self.say(f"Đã đặt xong: {self.want}")
-                if self.next_cmd:
-                    verb, _, cls = self.next_cmd.partition(" ")
-                    self.start_command(verb, cls)
-                else:
-                    self.set_state(S.SEARCH_GOTO)
-
-        elif st == S.HOME:
-            if self.goto_pose([0.0] * len(self.arm_joints)):
-                self.finish("Đã về home")
+                self.set_state(S.SEARCH_GOTO)
 
 
 def main():
@@ -649,7 +654,7 @@ def main():
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        node.hold()
+        node.halt()
         time.sleep(0.2)                            # give the message time to leave
     finally:
         node.destroy_node()

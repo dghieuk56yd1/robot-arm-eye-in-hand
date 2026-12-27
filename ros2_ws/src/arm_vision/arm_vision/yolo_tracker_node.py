@@ -4,8 +4,6 @@ Publishes:
   /vision/target        vision_msgs/Detection2D       locked target (id = ByteTrack id)
   /vision/detections    vision_msgs/Detection2DArray  all tracked objects
   /vision/debug_image/compressed  sensor_msgs/CompressedImage  annotated frame (JPEG)
-Listens:
-  /vision/wanted        std_msgs/String (latched)     class to lock on, "" = any of target_classes
 Service:
   ~/reset_lock          std_srvs/Trigger              drop the current target
 """
@@ -18,9 +16,8 @@ import numpy as np
 import rclpy
 from cv_bridge import CvBridge
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
-from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
@@ -120,9 +117,6 @@ class YoloTrackerNode(Node):
         self.create_service(Trigger, "~/reset_lock", self.on_reset)
         # YOLO may flip bottle <-> vase or orange <-> sports ball on one track: vote per track
         self.votes = ClassVote(self.wanted)
-        self.only = ""            # class asked for by voice, "" = any wanted class
-        self.create_subscription(String, "/vision/wanted", self.on_wanted,
-                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._dup_timer = self.create_timer(2.0, self.check_duplicate)
         self.get_logger().info(f"YOLO model {gp('model')} ready, classes={wanted or 'all'}")
 
@@ -151,13 +145,6 @@ class YoloTrackerNode(Node):
             self.get_logger().error(
                 f"{n} publishers on /vision/target: another yolo_tracker is running. "
                 "Stop the other ./scripts/vision.sh, IDs and the arm control get mixed up.")
-
-    def on_wanted(self, msg):
-        if msg.data != self.only:
-            self.only = msg.data
-            if self.selector:
-                self.selector.reset()
-            self.get_logger().info(f"locking on: {self.only or 'any wanted class'}")
 
     def on_reset(self, _req, res):
         if self.selector:
@@ -219,8 +206,7 @@ class YoloTrackerNode(Node):
             self.votes.forget({t.track_id for t in tracks})
 
         now = self.get_clock().now().nanoseconds * 1e-9
-        lockable = [t for t in tracks if (not self.wanted or t.cls_name in self.wanted)
-                    and self.only in ("", t.cls_name)]
+        lockable = [t for t in tracks if not self.wanted or t.cls_name in self.wanted]
         target = self.selector.update(lockable, now)
         if target is not None:
             self.measure_axis(frame, target, now)

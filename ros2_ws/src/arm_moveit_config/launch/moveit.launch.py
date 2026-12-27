@@ -1,4 +1,6 @@
 """move_group + MoveIt Servo + RViz. Start arm_bringup/robot.launch.py first (or use full_system)."""
+import copy
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
@@ -29,13 +31,20 @@ def generate_launch_description():
         package="moveit_ros_move_group", executable="move_group", output="screen",
         parameters=[moveit_config.to_dict(), {"publish_robot_description_semantic": True}])
 
+    # A Servo "speed" is only how far ahead of the arm it puts the next point, the arm really moves at
+    # about a quarter of it: with the limits of joint_limits.yaml (kept for planning) the base could not
+    # pass 0.45 rad/s. The real speed is limited in ibvs.yaml (max_joint_vel) and again in the ESP32.
+    servo_limits = copy.deepcopy(moveit_config.joint_limits)
+    for limit in servo_limits["robot_description_planning"]["joint_limits"].values():
+        limit["max_velocity"] = 6.0
+
     servo = Node(
         package="moveit_servo", executable="servo_node_main", name="servo_node", output="screen",
         parameters=[servo_params,
                     moveit_config.robot_description,
                     moveit_config.robot_description_semantic,
                     moveit_config.robot_description_kinematics,
-                    moveit_config.joint_limits])
+                    servo_limits])
 
     rviz = Node(
         package="rviz2", executable="rviz2", output="log",
