@@ -16,6 +16,10 @@ ibvs_node:
                   2.4, 2.4, 2.7,   #             middle
                   2.4, 3.3, 3.6]   #             far
     hand_accel: 0.4                # m/s^2: how suddenly the object may change its speed (Kalman filter)
+    # What the camera shows is about 0.1 s old. A small neural network (GRU, arm_ibvs/predictor.py) looks at how the
+    # object has moved and says where it will be; trained with tools/train_predictor.py. none = Kalman filter alone
+    predictor: predictor.npz
+    look_ahead: 0.06               # s: aim at where the object will be after this time
     max_joint_vel: 0.7             # rad/s (40 deg/s). The base servo is limited to 45 deg/s in the ESP32
     jog_acc: [1.2, 1.8, 1.8, 1.8, 1.8]   # rad/s^2 for J1..J5. Lower = softer starts and stops, but a fast object is
                                    # lost sooner. The ESP32 allows at most [1.5, 4.1, 4.1, 4.1, 4.1]

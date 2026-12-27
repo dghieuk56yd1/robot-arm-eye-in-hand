@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
+from geometry_msgs.msg import PointStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
@@ -92,6 +93,8 @@ class YoloTrackerNode(Node):
         self.compressed = topic.endswith("/compressed")
         self.create_subscription(CompressedImage if self.compressed else Image, topic,
                                  self.on_image, qos_profile_sensor_data)
+        self.guess, self.guess_t = None, -1e9      # where the arm expects the object, only for the debug image
+        self.create_subscription(PointStamped, "/ibvs/predicted", self.on_guess, 1)
         # direction of a lying bottle: MobileSAM outlines the object inside the YOLO box
         self.sam = None
         self.axis_period = 1.0 / max(gp("axis_rate"), 0.1)
@@ -231,6 +234,9 @@ class YoloTrackerNode(Node):
                 f"target={target.cls_name + '#' + str(target.track_id) if target else None}")
             self.n_frames, self.t_infer, self.t_last_log = 0, 0.0, now
 
+    def on_guess(self, msg: PointStamped):
+        self.guess, self.guess_t = msg, self.get_clock().now().nanoseconds * 1e-9
+
     @staticmethod
     def _to_msg(t: Track, header) -> Detection2D:
         d = Detection2D(header=header)
@@ -267,6 +273,12 @@ class YoloTrackerNode(Node):
                          (255, 200, 0), 2)
             if locked:
                 cv2.line(frame, (w // 2, h // 2), (int(t.cx), int(t.cy)), color, 1)
+                if self.get_clock().now().nanoseconds * 1e-9 - self.guess_t < 0.3:
+                    there = (int(np.clip(self.guess.point.x, 0, w)), int(np.clip(self.guess.point.y, 0, h)))
+                    cv2.line(frame, (int(t.cx), int(t.cy)), there, (0, 200, 255), 2)
+                    cv2.circle(frame, there, 9, (0, 200, 255), 2)
+                    cv2.putText(frame, self.guess.header.frame_id, (there[0] + 12, there[1] - 8),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 200, 255), 2)
         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
         if ok:
             self.pub_dbg.publish(CompressedImage(header=header, format="jpeg", data=jpg.tobytes()))

@@ -10,6 +10,8 @@ import math
 
 import numpy as np
 
+from arm_ibvs.predictor import features
+
 
 def degrees_of(x: float, borders) -> np.ndarray:
     """How much `x` is "low", "middle" and "high", each 0..1 with sum 1 (borders = low, middle, high)."""
@@ -41,11 +43,13 @@ class MotionFilter:
     """Position and velocity of the object on the table (base frame, m and m/s); between two pictures
     the velocity is taken as constant, `accel` (m/s^2) says how suddenly a hand may change it.
     Whether the object lies still is not read from the velocity (a trembling box looks like motion) but
-    from its place: it is still as long as it stays within `still_radius` (m) of its average place."""
+    from its place: it is still as long as it stays within `still_radius` (m) of its average place.
+    `net`: neural network (predictor.py) that corrects the expected place, None = Kalman filter alone."""
 
     def __init__(self, accel: float = 0.8, noise: float = 0.003, max_jump: float = 0.08,
-                 still_radius: float = 0.008):
+                 still_radius: float = 0.008, net=None):
         self.accel, self.noise, self.max_jump, self.still_radius = accel, noise, max_jump, still_radius
+        self.net = net
         self.reset()
 
     def reset(self):
@@ -54,6 +58,9 @@ class MotionFilter:
         self.pos, self.vel = np.zeros(2), np.zeros(2)
         self.cov = np.zeros((2, 2))                # shared by x and y
         self.other = None                          # somewhere else: place, pictures, first and last time
+        self.seen_at = np.zeros(2)                 # measured place in the last picture
+        if self.net:
+            self.net.reset()
         self.rest_at(np.zeros(2), math.inf)
 
     def rest_at(self, place, t: float):
@@ -81,7 +88,7 @@ class MotionFilter:
             return False                           # older than the last one
         dt = None if self.t is None else t - self.t
         first, seen = t, 0
-        if self.sure and dt <= 1.0 and np.linalg.norm(pos - self.at(t)) > self.max_jump:
+        if self.sure and dt <= 1.0 and np.linalg.norm(pos - self.straight(t)) > self.max_jump:
             old = self.other
             if old and t - old[3] < 0.5 and np.linalg.norm(pos - old[0]) < self.max_jump:
                 first, seen = old[2], old[1]
@@ -92,9 +99,12 @@ class MotionFilter:
         if dt is None or np.linalg.norm(pos - self.pos) > self.max_jump or (dt > 0.5 and not self.sure):
             self.count, self.first_t = seen, first     # something new
         self.count += 1
-        if dt is None or dt > 1.0 or np.linalg.norm(pos - self.at(t)) > self.max_jump:
+        if dt is None or dt > 1.0 or np.linalg.norm(pos - self.straight(t)) > self.max_jump:
             self.t, self.pos, self.vel = t, pos, np.zeros(2)      # another object, or seen again after a while
             self.cov = np.diag([self.noise ** 2, 0.05 ** 2])
+            self.seen_at, self.input = pos, None
+            if self.net:
+                self.net.reset()
             self.rest_at(pos, t)
             return True
         a = np.array([[1.0, dt], [0.0, 1.0]])
@@ -104,16 +114,31 @@ class MotionFilter:
         error = pos - (self.pos + self.vel * dt)
         self.t, self.pos, self.vel = t, self.pos + self.vel * dt + gain[0] * error, self.vel + gain[1] * error
         self.cov = cov - np.outer(gain, cov[0])
+        self.input = features(pos - self.seen_at, dt, error, self.vel)
+        self.seen_at = pos
+        if self.net:
+            self.net.see(self.input)
         self.seen = min(self.seen + 1, 18)         # average over about the last second
         self.rest = self.rest + (pos - self.rest) / self.seen
         if np.linalg.norm(self.pos - self.rest) > self.still_radius:
             self.rest_at(self.pos, t)
         return True
 
+    def straight(self, t: float, moving: float = 1.0) -> np.ndarray:
+        """Position (x, y) at time `t` if the object goes straight on (Kalman filter alone)."""
+        return self.pos + self.vel * moving * float(np.clip(t - self.t, 0.0, 0.6))
+
     def at(self, t: float, moving: float = 1.0) -> np.ndarray:
         """Expected position (x, y) at time `t`. `moving` 0..1: how much of its velocity to believe.
         A lost object is not followed further than 0.6 s."""
-        return self.pos + self.vel * moving * float(np.clip(t - self.t, 0.0, 0.6))
+        place = self.straight(t, moving)
+        return place + moving * self.net(t - self.t) if self.net else place
+
+    def velocity(self, t: float, moving: float = 1.0) -> np.ndarray:
+        """Expected velocity (x, y) at time `t`."""
+        if not self.net:
+            return self.vel * moving
+        return self.vel * moving + moving * (self.net(t - self.t + 0.05) - self.net(t - self.t - 0.05)) / 0.1
 
 
 class ServoModel:

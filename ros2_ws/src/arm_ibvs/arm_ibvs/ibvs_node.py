@@ -13,10 +13,13 @@ import time
 import xml.etree.ElementTree as ET
 from collections import deque
 from enum import Enum
+from pathlib import Path
 
 import numpy as np
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from control_msgs.msg import JointJog
+from geometry_msgs.msg import PointStamped
 from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -33,6 +36,7 @@ from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, mean_axis, parse_obj
 from arm_ibvs.jerks import JerkLog
 from arm_ibvs.kinematics import Chain
 from arm_ibvs.planner import jaw_yaw, plan_line, plan_twist, time_path, wrap_half
+from arm_ibvs.predictor import Predictor, Score
 from arm_ibvs.speed import FuzzySpeed, MotionFilter, ServoModel
 
 
@@ -74,6 +78,9 @@ class IbvsNode(Node):
         d("still_fast", [0.035, 0.09, 0.18])   # m/s of the object: still, moving, moving fast
         d("speed_rules", [0.6, 1.5, 2.1, 2.4, 2.4, 2.7, 2.4, 3.3, 3.6])   # gain (1/s) of the 9 rules
         d("hand_accel", 0.4)                   # m/s^2: how suddenly the object may change its speed
+        d("predictor", "predictor.npz")        # neural network that looks ahead, see predictor.py; none = off
+        d("look_ahead", 0.06)                  # s: aim at where the object will be after this time
+        d("track_log", "")                     # file for the measured movement (follow only), to train the network
         d("max_joint_vel", 0.7)                # rad/s, the base servo cannot do more than 0.78
         d("jog_acc", [1.2, 1.8, 1.8, 1.8, 1.8])   # rad/s^2 per joint, below the limits in the ESP32
         d("jog_scale", 2.1)                    # Servo moves the arm at only 1/2.1 of the speed asked for
@@ -145,7 +152,8 @@ class IbvsNode(Node):
             self.get_logger().warn("speed above 1 is not used: 1 is already as fast as the servos can")
         self.fuzzy = FuzzySpeed(g("near_far"), g("still_fast"), g("speed_rules"))
         # where the object is on the table and how fast it moves
-        self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"))
+        self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"), net=self.load_net())
+        self.score = Score()                   # network against Kalman filter, measured on the real arm
         self.q = {}
         self.servos = ServoModel(g("servo_speed"), g("servo_accel"))
         self.q_hist = deque(maxlen=400)        # (time, real joint positions) of the last 2 s
@@ -198,6 +206,8 @@ class IbvsNode(Node):
         self.pub_traj = self.create_publisher(JointTrajectory, g("trajectory_topic"), 10)
         self.pub_grip = self.create_publisher(Float64MultiArray, g("gripper_topic"), 10)
         self.pub_state = self.create_publisher(String, "/ibvs/state", 10)
+        self.pub_guess = self.create_publisher(PointStamped, "/ibvs/predicted", 1)
+        self.track_log = open(g("track_log"), "w") if self.follow and g("track_log") else None
         self.servo_cli = self.create_client(Trigger, g("start_servo_service"))
         self.create_service(Trigger, "~/start", self.srv_start)
         self.create_service(Trigger, "~/stop", self.srv_stop)
@@ -206,6 +216,16 @@ class IbvsNode(Node):
         self.create_timer(1.0, self.check_alone)
         self.get_logger().info("IBVS node up, waiting for robot_description / joint_states")
         self.get_logger().info("Thấy tay GIẬT thì bấm Enter. Ctrl+C để dừng và xem vì sao giật")
+
+    def load_net(self):
+        """The neural network that looks ahead, None if it is switched off or missing."""
+        name = self.g("predictor")
+        for folder in (Path(__file__).resolve().parent.parent, Path(get_package_share_directory("arm_ibvs"))):
+            if (folder / "config" / name).is_file():
+                self.get_logger().info(f"neural network looks ahead: {name}")
+                return Predictor(str(folder / "config" / name))
+        self.get_logger().info("no neural network, the Kalman filter alone looks ahead")
+        return None
 
     # ------------------------------------------------------------------ callbacks
     def now(self) -> float:
@@ -300,8 +320,12 @@ class IbvsNode(Node):
             self.get_logger().info(f"ignored: '{self.cls}' {np.hypot(*place) * 100:.0f} cm from the base",
                                    throttle_duration_sec=2.0)
             return False
+        if self.track_log:
+            self.track_log.write(f"{t:.3f},{place[0]:.4f},{place[1]:.4f}\n")
         old, sure = self.track.pos, self.track.sure
         used = self.track.update(t, place)
+        if used:
+            self.score.see(t, place, self.track)
         if used and sure and np.linalg.norm(self.track.pos - old) > self.track.max_jump:
             self.jerks.event(now, "place")
         return used
@@ -371,7 +395,7 @@ class IbvsNode(Node):
         depth_source sonar: Z = median of the last HC-SR04 readings (fallback: bbox size). It looks at
         the table at a slant beside the object and jumped 0.19 -> 1.1 m, which made APPROACH diverge."""
         # where it will be when the arm gets there
-        p = self.track.at(self.now() + self.g("arm_lag"), self.fuzzy.moving(self.track.speed))
+        p = self.track.at(self.now() + self.g("look_ahead"), self.fuzzy.moving(self.track.speed))
         cam = self.cam_chain.fk(self.q)
         c = cam[:3, :3].T @ (np.array([p[0], p[1], self.height()]) - cam[:3, 3])
         z = max(float(c[2]), 0.02)
@@ -382,6 +406,14 @@ class IbvsNode(Node):
             else:
                 s[2] = self.fx * self.g("object_width_m") / max(self.target.bbox.size_x, 1.0)
         return s
+
+    def show_guess(self, s):
+        """Where the arm expects the object in the picture (px); drawn into the camera window."""
+        m = PointStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = "AI" if self.track.net else "Kalman"
+        m.point.x, m.point.y = float(self.cx + self.fx * s[0]), float(self.cy + self.fy * s[1])
+        self.pub_guess.publish(m)
 
     def goal_view(self) -> np.ndarray:
         """Where the object should be in the image, and at which depth."""
@@ -699,12 +731,14 @@ class IbvsNode(Node):
                     self.set_state(S.SEARCH_GOTO)
                 return
             s = self.view()
+            self.show_guess(s)
             weights = (1.0, 1.0, 1.0) if st == S.APPROACH else (1.0, 1.0, 0.0)
             # far away or running object -> fast, near and still -> calm
             e = (s - goal) * weights
             distance = float(np.linalg.norm([e[0] * s[2], e[1] * s[2], e[2]]))
             gain = self.fuzzy(distance, self.track.speed)
-            v_table = np.append(self.track.vel * self.fuzzy.moving(self.track.speed), 0.0)
+            v_table = np.append(self.track.velocity(self.now() + self.g("look_ahead"),
+                                                    self.fuzzy.moving(self.track.speed)), 0.0)
             v_obj = self.cam_chain.fk(self.q)[:3, :3].T @ v_table
             posture = None
             if st == S.FOLLOW:                     # stay near follow_pose, only the base turns freely
@@ -780,7 +814,7 @@ def main():
         pass
     node.halt()
     time.sleep(0.2)                                # give the message time to leave
-    print(node.jerks.summary(), flush=True)
+    print("\n".join(x for x in (node.score.summary(), node.jerks.summary()) if x), flush=True)
     node.destroy_node()
     rclpy.try_shutdown()
 

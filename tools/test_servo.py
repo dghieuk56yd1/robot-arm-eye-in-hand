@@ -21,9 +21,9 @@ REACTION = 0.4                                                 # s between a jer
 FIRMWARE = Path(__file__).resolve().parent.parent / "firmware/esp32_arm_controller/src/main.cpp"
 
 
-def verdict(still, touched, moving):
-    """still, touched: number of jerks while the command stood still / while touching the plugs.
-    moving: per joint the angles (deg) at which it jerked. -> lines to print"""
+def verdict(still, touched, moving, together):
+    """still, touched, together: number of jerks while the command stood still / while touching the plugs /
+    while all joints moved at once. moving: per joint the angles (deg) at which it jerked. -> lines to print"""
     out = []
     if touched > still:
         out.append("Lay giắc thì giật: giắc hoặc dây lỏng. Cắm lại thật chặt, vẫn bị thì thay dây nối.")
@@ -32,6 +32,9 @@ def verdict(still, touched, moving):
     bad = [i for i, a in enumerate(moving) if a]
     if len(bad) >= 3:
         out.append("Nhiều khớp cùng giật: nguồn 5 V yếu. Đo V-G trên bo lúc tay đang chạy, phải từ 4.8 V trở lên.")
+    elif together and not bad:
+        out.append("Từng khớp thì êm, cả tay cùng chạy mới giật: nguồn 5 V yếu hoặc dây nguồn nhỏ. "
+                   "Đo V-G trên bo lúc tay đang chạy, phải từ 4.8 V trở lên.")
     else:
         for i in bad:
             a = moving[i]
@@ -41,8 +44,8 @@ def verdict(still, touched, moving):
             else:
                 out.append(f"{JOINTS[i]} giật khi quay: siết vít giữa horn, cắm lại giắc {PINS[i]}. "
                            "Vẫn bị thì thay servo này.")
-    return out or ["Servo, dây và nguồn đều tốt. Nếu start.sh vẫn giật thì do phần camera và nhận dạng: "
-                   "gửi file logs/ibvs.log."]
+    return out or ["Servo, dây và nguồn đều chạy tốt trong bài thử này. Nếu start.sh vẫn giật: mỗi lần giật bấm Enter "
+                   "ở cửa sổ đó, Ctrl+C rồi đọc dòng KẾT LUẬN."]
 
 
 class Test:
@@ -68,6 +71,14 @@ class Test:
             self.arm.q[joint] += step
             self.wait(0.0195, history, joint)
 
+    def go_all(self, goal, speed):
+        """All five joints at once, the longest way at `speed`."""
+        start = self.arm.q[:5]
+        n = max(int(max(abs(g - s) for g, s in zip(goal, start)) / (speed * 0.02)), 1)
+        for k in range(1, n + 1):
+            self.arm.q[:5] = [s + (g - s) * k / n for g, s in zip(goal, start)]
+            self.wait(0.0195)
+
     def jerks(self, since):
         """Enter presses since then, minus a moment for the user to react"""
         self.wait(REACTION)
@@ -76,6 +87,15 @@ class Test:
     def stand(self, seconds):
         start = time.time()
         self.wait(seconds)
+        n = len(self.jerks(start))
+        print(f"      giật {n} lần")
+        return n
+
+    def together(self):
+        start = time.time()
+        for end in (1, 0, 1, 0):
+            self.go_all([r[end] for r in RANGE], FAST)
+        self.go_all([0.0] * 5, FAST)
         n = len(self.jerks(start))
         print(f"      giật {n} lần")
         return n
@@ -111,21 +131,24 @@ Rung nhẹ khi quay chậm là bình thường, không cần bấm.""")
     for i in (1, 2, 4, 3, 0, 5):                               # upright first, then turn the base
         test.go(i, 0.0, 25)
     test.wait(1.5)
-    print(f"[1/7] Đứng yên {STILL_S} giây, đừng chạm vào tay robot")
+    print(f"[1/8] Đứng yên {STILL_S} giây, đừng chạm vào tay robot")
     still = test.stand(STILL_S)
-    print(f"[2/7] Vẫn đứng yên {STILL_S} giây: lay nhẹ từng giắc servo trên bo ESP32")
+    print(f"[2/8] Vẫn đứng yên {STILL_S} giây: lay nhẹ từng giắc servo trên bo ESP32")
     touched = test.stand(STILL_S)
     moving = []
     for i, name in enumerate(JOINTS):
-        print(f"[{i + 3}/7] {name}: quay chậm rồi quay nhanh")
+        print(f"[{i + 3}/8] {name}: quay chậm rồi quay nhanh")
         moving.append(test.move(i))
+    print("[8/8] Cả 5 khớp cùng chạy: thử sức nguồn 5 V")
+    together = test.together()
     print("\n=== KẾT QUẢ, chụp màn hình từ đây ===")
     print(f"Firmware ESP32: {program}")
     print(f"Đứng yên: {still} lần giật. Lay giắc: {touched} lần giật.")
     for name, a in zip(JOINTS, moving):
         print(f"{name}: {len(a)} lần giật" + (f", ở góc {', '.join(map(str, a))} độ" if a else ""))
+    print(f"Cả 5 khớp cùng chạy: {together} lần giật")
     print("KẾT LUẬN")
-    for line in verdict(still, touched, moving):
+    for line in verdict(still, touched, moving, together):
         print("- " + line)
 
 

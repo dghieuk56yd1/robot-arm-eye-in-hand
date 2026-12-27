@@ -9,6 +9,7 @@
 #   never turn the wrist (joint4):  WRIST=0 ./scripts/ibvs.sh
 #   stay down after REACH (10 min, Ctrl+C to end) to look and measure:  HOLD=1 NO_GRIP=1 ./scripts/ibvs.sh
 #   only follow the object, e.g. held in a hand, never grasp:  FOLLOW=1 ./scripts/ibvs.sh
+#   without the neural network that looks ahead (Kalman filter alone):  AI=0 FOLLOW=1 ./scripts/ibvs.sh
 source "$(dirname "$0")/_env.sh"
 extra=()
 over=()   # settings given here win over the per-object table in ibvs.yaml
@@ -21,7 +22,11 @@ num() { LC_ALL=C printf "%.4f" "$1"; }   # ROS wants a decimal number: 0 -> 0.00
 [ -n "$MIN_Z" ] && over+=(min_z) && extra+=(-p "min_tool_z:=$(num "$MIN_Z")")
 [ -n "$BACK" ] && over+=(back) && extra+=(-p "grasp_back:=$(num "$BACK")")
 [ -n "$RIGHT" ] && over+=(right) && extra+=(-p "grasp_right:=$(num "$RIGHT")")
-[ -n "$FOLLOW" ] && extra+=(-p follow:=true)
+if [ -n "$FOLLOW" ]; then      # the movement is written down, tools/train_predictor.py learns from it
+  mkdir -p "$REPO/logs"
+  extra+=(-p follow:=true -p "track_log:=$REPO/logs/track_$(date +%m%d_%H%M%S).csv")
+fi
+[ "$AI" = 0 ] && extra+=(-p predictor:=none)
 [ -n "$HOLD" ] && extra+=(-p gripper_wait:=600.0)
 [ ${#over[@]} -gt 0 ] && extra+=(-p "overrides:=[$(IFS=,; echo "${over[*]}")]")
 ros2 run arm_ibvs ibvs_node --ros-args --params-file "$REPO/ros2_ws/src/arm_ibvs/config/ibvs.yaml" "${extra[@]}"

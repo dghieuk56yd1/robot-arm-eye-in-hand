@@ -82,10 +82,10 @@ def main():
             elif key == "s":
                 node.jog(-node.speed)
             elif key == "+":
-                node.speed = min(node.speed * 1.5, 1.5)
+                node.speed = min(node.speed * 1.5, 0.7)
                 print(f"speed {node.speed:.2f} rad/s")
             elif key == "-":
-                node.speed = max(node.speed / 1.5, 0.05)
+                node.speed = max(node.speed / 1.5, 0.02)
                 print(f"speed {node.speed:.2f} rad/s")
             elif key == "o":
                 node.gripper(node.get_parameter("gripper_open").value)

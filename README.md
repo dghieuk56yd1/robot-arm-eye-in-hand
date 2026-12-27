@@ -66,7 +66,12 @@ Cắm thêm USB camera cổ tay vào laptop.
 | 4 | về home rồi tắt |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
 
-**Tốc độ tự đổi (logic mờ + Kalman):** vật ở xa thì tay đi nhanh, tới gần thì đi chậm lại; vật chạy thì tay chạy theo, vật đứng yên khoảng 1,5 giây mới hạ xuống gắp. Phím 5 để xem riêng phần bám:
+**AI khi bám vật:**
+- **YOLOv8 + ByteTrack** nhận ra vật và giữ đúng vật đó (khung đỏ trong cửa sổ camera).
+- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`). Tắt để so sánh: `AI=0 ./scripts/start.sh`.
+- **Logic mờ** chọn hệ số tốc độ: vật ở xa hoặc đang chạy thì tay đi nhanh, tới gần thì chậm lại. Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
+
+Phím 5 để xem riêng phần bám:
 1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
 2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
 3. Mất vật quá 1,5 giây thì tay về tư thế tìm, nhìn về phía vật vừa đi, rồi đế quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
@@ -107,6 +112,15 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 
 Chụp từng ảnh vẫn được: phím cách để chụp, khoanh, Enter.
 
+**Train mạng đoán vị trí** (khoảng 5 phút, không cần robot hay card NVIDIA): `python3 tools/train_predictor.py`. Mạng học từ hàng nghìn chuyển động tay mô phỏng. Mỗi lần chạy phím 5, quỹ đạo vật thật được ghi vào `logs/track_*.csv`, train lại thì mạng học thêm từ các file này. Nó học tiếp từ mạng đang dùng, tốt hơn mới lưu.
+
+| Đoán sai trung bình (vật đang chạy, chuyển động chưa từng học) | trước 0,1 giây | 0,2 giây | 0,3 giây | 0,4 giây |
+|---|---|---|---|---|
+| chỉ bộ lọc Kalman | 11,1 mm | 18,6 mm | 27,9 mm | 38,7 mm |
+| thêm mạng GRU | 7,5 mm | 12,0 mm | 18,8 mm | 27,1 mm |
+
+Đó là số trong mô phỏng. Số trên tay thật hiện ra mỗi khi dừng phím 5 bằng Ctrl+C (vật phải chạy trên 8 cm/giây).
+
 **Vật tròn gắp lệch** (vật phải lọt giữa hai ngón khi kẹp mở hết): bật `start.sh` (để menu chờ, không chọn gì), mở cửa sổ khác và thử, mỗi lần đổi một số:
 ```bash
 HOLD=1 NO_GRIP=1 BACK=0.015 RIGHT=0.0 MIN_Z=0.02 ./scripts/ibvs.sh   # hạ xuống rồi đứng yên để nhìn
@@ -143,7 +157,7 @@ Log từng phần nằm trong thư mục `logs/`.
 ## 7. Cấu trúc
 
 ```
-Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (IBVS + trình tự gắp)
+Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (GRU đoán vị trí + logic mờ + IBVS + trình tự gắp)
                                                               │
                                    MoveIt Servo (căn vật) ◄───┴───► quỹ đạo mượt (di chuyển, hạ, nâng)
                                               └──────► ros2_control ──► arm_hardware ──USB──► ESP32 ──► servo
@@ -156,7 +170,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (I
 | `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32 |
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật |
-| `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, tốc độ theo logic mờ và Kalman (`speed.py`) |
+| `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, logic mờ và Kalman (`speed.py`), mạng GRU đoán vị trí vật (`predictor.py`) |
 | `scripts`, `tools` | các lệnh chạy, công cụ calibrate |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.
