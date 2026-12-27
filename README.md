@@ -75,6 +75,8 @@ Khoảng cách tới vật được tính từ **kích thước thật** của n
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
+**Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V).
+
 ⚠️ Khi robot chạy, giữ tay ở gần **công tắc nguồn 5 V**. Có gì bất thường thì tắt ngay.
 
 ## 4. Thay đổi cài đặt
@@ -87,7 +89,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `search_pose`, `follow_pose`, `place_pose` |
 | Độ cao dừng trên mặt bàn (m) | `min_tool_z` |
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
-| Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), bảng luật mờ `speed_rules` |
+| Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), bảng luật mờ `speed_rules`, tăng giảm tốc `jog_acc` (nhỏ = êm hơn) |
 | Tốc độ lúc di chuyển, đặt vật | `goto_max_vel` |
 
 **Thêm loại vật mới:**
@@ -125,7 +127,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
-| Tay giật mà chưa rõ vì sao | tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera): nó cho biết lỗi ở servo, dây, nguồn hay ở phần camera |
+| Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, đo 5 V ở hàng V–G lúc tay chạy (phải ≥ 4,8 V, thấp hơn thì dùng dây nguồn to hơn), siết horn; vẫn bị thì thay servo đế |
 | `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |

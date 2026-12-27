@@ -50,7 +50,7 @@ fi
 
 ibvs() {  # chạy ở cửa sổ này; Ctrl+C dừng gắp và quay lại menu
   trap : INT
-  ./scripts/ibvs.sh 2>&1 | tee logs/ibvs.log
+  ./scripts/ibvs.sh 2>&1 | tee -i logs/ibvs.log   # -i: Ctrl+C không tắt tee, để còn thấy dòng KẾT LUẬN
   trap 'exit 130' INT
 }
 home() {

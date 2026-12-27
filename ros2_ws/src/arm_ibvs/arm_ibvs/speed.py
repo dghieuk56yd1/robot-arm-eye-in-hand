@@ -53,6 +53,7 @@ class MotionFilter:
         self.count, self.first_t = 0, 0.0          # pictures that showed it at about this place, since when
         self.pos, self.vel = np.zeros(2), np.zeros(2)
         self.cov = np.zeros((2, 2))                # shared by x and y
+        self.other = None                          # somewhere else: place, pictures, first and last time
         self.rest_at(np.zeros(2), math.inf)
 
     def rest_at(self, place, t: float):
@@ -72,20 +73,30 @@ class MotionFilter:
         """Seconds the object has been lying at the same place at time `t`."""
         return max(t - self.rest_t, 0.0)
 
-    def update(self, t: float, pos):
-        """New measurement `pos` (x, y) from a picture taken at time `t`."""
+    def update(self, t: float, pos) -> bool:
+        """New measurement `pos` (x, y) from a picture taken at time `t`. False: not believed, it lies
+        somewhere else and was not yet seen there 3 times in a row (a wrong detection made the arm jump)."""
         pos = np.asarray(pos, dtype=float)
         if self.t is not None and t <= self.t:
-            return                                 # older than the last one
+            return False                           # older than the last one
         dt = None if self.t is None else t - self.t
+        first, seen = t, 0
+        if self.sure and dt <= 1.0 and np.linalg.norm(pos - self.at(t)) > self.max_jump:
+            old = self.other
+            if old and t - old[3] < 0.5 and np.linalg.norm(pos - old[0]) < self.max_jump:
+                first, seen = old[2], old[1]
+            self.other = (pos, seen + 1, first, t)
+            if seen < 2:
+                return False
+        self.other = None
         if dt is None or np.linalg.norm(pos - self.pos) > self.max_jump or (dt > 0.5 and not self.sure):
-            self.count, self.first_t = 0, t        # something new
+            self.count, self.first_t = seen, first     # something new
         self.count += 1
         if dt is None or dt > 1.0 or np.linalg.norm(pos - self.at(t)) > self.max_jump:
             self.t, self.pos, self.vel = t, pos, np.zeros(2)      # another object, or seen again after a while
             self.cov = np.diag([self.noise ** 2, 0.05 ** 2])
             self.rest_at(pos, t)
-            return
+            return True
         a = np.array([[1.0, dt], [0.0, 1.0]])
         q = self.accel ** 2 * np.array([[dt ** 4 / 4, dt ** 3 / 2], [dt ** 3 / 2, dt ** 2]])
         cov = a @ self.cov @ a.T + q
@@ -97,6 +108,7 @@ class MotionFilter:
         self.rest = self.rest + (pos - self.rest) / self.seen
         if np.linalg.norm(self.pos - self.rest) > self.still_radius:
             self.rest_at(self.pos, t)
+        return True
 
     def at(self, t: float, moving: float = 1.0) -> np.ndarray:
         """Expected position (x, y) at time `t`. `moving` 0..1: how much of its velocity to believe.

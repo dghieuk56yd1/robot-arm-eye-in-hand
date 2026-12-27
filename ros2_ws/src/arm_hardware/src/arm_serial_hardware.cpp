@@ -4,6 +4,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -20,6 +21,7 @@ namespace arm_hardware
 namespace
 {
 const rclcpp::Logger LOGGER = rclcpp::get_logger("ArmSerialHardware");
+constexpr double kTxPeriod = 0.02;  // s between two "J" lines: one per servo pulse, whatever the controller rate
 
 speed_t to_speed(int baud)
 {
@@ -168,7 +170,7 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_cleanup(const rclcpp_li
 
 hardware_interface::CallbackReturn ArmSerialHardware::on_activate(const rclcpp_lifecycle::State &)
 {
-  send_raw("E\n", 2);  // ESP32: accept joint commands again
+  send_raw("E\nP\n", 4);  // ESP32: accept joint commands again; tell the firmware version
   // Wait briefly for the first state line so controllers start from the real pose.
   const auto t0 = std::chrono::steady_clock::now();
   while (!got_state_ && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2)) {
@@ -221,6 +223,10 @@ std::vector<hardware_interface::CommandInterface> ArmSerialHardware::export_comm
 
 void ArmSerialHardware::handle_line(const char * line, const rclcpp::Time & time)
 {
+  if (line[0] == 'K') {  // "K,<version>", before version 3 only "K"
+    RCLCPP_INFO(LOGGER, "ESP32 firmware version %d", line[1] == ',' ? std::atoi(line + 2) : 0);
+    return;
+  }
   if (line[0] == '\0' || line[1] != ',') {
     return;
   }
@@ -334,11 +340,17 @@ hardware_interface::return_type ArmSerialHardware::read(
 }
 
 hardware_interface::return_type ArmSerialHardware::write(
-  const rclcpp::Time &, const rclcpp::Duration &)
+  const rclcpp::Time &, const rclcpp::Duration & period)
 {
   if (fd_ < 0) {
     return hardware_interface::return_type::ERROR;
   }
+  const double dt = period.seconds();
+  since_tx_s_ += dt;
+  if (since_tx_s_ < kTxPeriod - 0.5 * dt) {
+    return hardware_interface::return_type::OK;
+  }
+  since_tx_s_ = std::min(since_tx_s_ - kTxPeriod, 0.5 * dt);
   char out[32 + kMaxVals * 16];
   size_t len = 1;
   out[0] = 'J';

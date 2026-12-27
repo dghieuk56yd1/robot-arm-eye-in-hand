@@ -36,7 +36,7 @@ class Teleop(Node):
         self.cli = self.create_client(Trigger, "/servo_node/start_servo")
         self.q = {}
         self.sel = 0
-        self.speed = 0.3  # rad/s
+        self.speed = 0.08  # rad/s, real speed of the arm
 
     def on_js(self, msg):
         self.q.update(zip(msg.name, msg.position))
@@ -53,7 +53,7 @@ class Teleop(Node):
         m.header.stamp = self.get_clock().now().to_msg()
         m.header.frame_id = "base_link"
         m.joint_names = [JOINTS[self.sel]]
-        m.velocities = [float(v)]
+        m.velocities = [2.1 * float(v)]            # see jog_scale in ibvs.yaml
         self.pub.publish(m)
 
     def gripper(self, value):

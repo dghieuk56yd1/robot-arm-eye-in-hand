@@ -1,6 +1,9 @@
 controller_manager:
   ros__parameters:
-    update_rate: 50  # Hz
+    # Hz. The trajectory controller stands still for one cycle at every new command of MoveIt Servo (29 per
+    # second). At 50 Hz that was 20 ms out of 34: the arm got its way in jumps (0, 1 deg, 0, 0, 1.5 deg) and shook.
+    # The ESP32 still gets 50 commands per second (arm_serial_hardware). Another rate: measure jog_scale again.
+    update_rate: 200
 
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster

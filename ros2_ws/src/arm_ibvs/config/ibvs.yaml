@@ -17,8 +17,10 @@ ibvs_node:
                   2.4, 3.3, 3.6]   #             far
     hand_accel: 0.4                # m/s^2: how suddenly the object may change its speed (Kalman filter)
     max_joint_vel: 0.7             # rad/s (40 deg/s). The base servo is limited to 45 deg/s in the ESP32
-    jog_acc: [1.4, 3.5, 3.5, 3.5, 3.5]   # rad/s^2 for J1..J5, just below the ESP32's limits. Arm swings: lower J1
-    jog_scale: 3.85                # MoveIt Servo moves the arm at only 1/3.85 of the speed asked for (measured)
+    jog_acc: [1.2, 1.8, 1.8, 1.8, 1.8]   # rad/s^2 for J1..J5. Lower = softer starts and stops, but a fast object is
+                                   # lost sooner. The ESP32 allows at most [1.5, 4.1, 4.1, 4.1, 4.1]
+    jog_scale: 2.1                 # MoveIt Servo moves the arm at only 1/2.1 of the speed asked for (measured,
+                                   # with update_rate 200 in arm_bringup/config/controllers.yaml)
     servo_speed: [45.0, 60.0, 90.0, 120.0, 120.0]     # deg/s and deg/s^2 of J1..J5 in the ESP32 (config.h,
     servo_accel: [90.0, 240.0, 240.0, 240.0, 240.0]   # main.cpp). Change them here too, or the base swings
     arm_lag: 0.06                  # s a servo is behind its signal

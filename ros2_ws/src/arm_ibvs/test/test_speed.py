@@ -65,8 +65,18 @@ def test_other_object_restarts_the_filter():
     k = MotionFilter()
     for i in range(20):
         k.update(i / 18, [0.25, 0.1 * i / 18])
-    k.update(20 / 18, [0.20, -0.10])
-    assert np.allclose(k.pos, [0.20, -0.10]) and k.speed == 0.0 and k.still_for(20 / 18) == 0.0
+    assert not k.update(20 / 18, [0.20, -0.10]) and not k.update(21 / 18, [0.20, -0.10])
+    assert k.update(22 / 18, [0.20, -0.10])        # the third picture in a row: it is really there
+    assert np.allclose(k.pos, [0.20, -0.10]) and k.speed == 0.0 and k.still_for(22 / 18) == 0.0
+
+
+def test_one_wrong_picture_does_not_move_the_target():
+    k = MotionFilter()
+    for i in range(20):
+        k.update(i / 18, [0.25, 0.0])
+    for i in range(20, 60):                        # every third picture shows something else
+        k.update(i / 18, [0.20, -0.15] if i % 3 == 0 else [0.25, 0.0])
+        assert np.allclose(k.pos, [0.25, 0.0]) and k.sure
 
 
 def test_wrong_detection_in_a_few_pictures_does_not_count():

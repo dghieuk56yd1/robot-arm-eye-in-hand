@@ -54,16 +54,19 @@ class TargetSelector:
     When the locked ID disappears, the tracker may have given the same object a new ID.
     Objects that were visible TOGETHER with the locked one are other objects and never
     take over its lock early. A NEW ID takes over at once if it appears close to where the
-    locked one was last seen, or if it is the only new ID in view.
+    locked one was last seen, or after `far_frames` pictures if it is the only new ID in view.
     Otherwise wait `lost_timeout`, then prefer new IDs over the objects seen alongside.
+    If the lock went to something far away and the old ID comes back within 3 s, that was a wrong
+    detection: the lock goes back.
     """
 
     def __init__(self, image_w: int, image_h: int, lost_timeout: float = 1.0,
-                 handover_frac: float = 0.15):
+                 handover_frac: float = 0.15, far_frames: int = 8):
         self.image_w = image_w
         self.image_h = image_h
         self.lost_timeout = lost_timeout
         self.handover_px = handover_frac * image_w
+        self.far_frames = far_frames
         self.reset()
 
     def reset(self) -> None:
@@ -71,10 +74,13 @@ class TargetSelector:
         self._last: Optional[Track] = None
         self._last_seen: float = -1e9
         self._others: Set[int] = set()  # IDs seen in the same frame as the locked one
+        self._far: Dict[int, int] = {}  # new IDs far away -> pictures they were seen in
+        self._before: Optional[int] = None  # ID that lost the lock to something far away, since when
+        self._before_t: float = -1e9
 
     def _lock(self, t: Track, now: float, tracks: List[Track]) -> Track:
         if t.track_id != self.locked_id:
-            self._others = set()
+            self._others, self._far = set(), {}
         self.locked_id = t.track_id
         self._last = t
         self._last_seen = now
@@ -92,8 +98,10 @@ class TargetSelector:
         near = [t for t in new if self._dist2(t) < lim * lim]
         if near:
             return min(near, key=self._dist2)
-        if len(new) == 1:
-            return new[0]  # moved far (picked up); everything else in view is a known other object
+        if len(new) == 1:   # moved far (picked up); everything else in view is a known other object
+            n = self._far[new[0].track_id] = self._far.get(new[0].track_id, 0) + 1
+            if n >= self.far_frames:
+                return new[0]
         return None
 
     def _score(self, t: Track) -> float:
@@ -103,17 +111,31 @@ class TargetSelector:
         area = (t.w * t.h) / (self.image_w * self.image_h)
         return t.conf + 2.0 * area - (dx * dx + dy * dy)
 
+    def _leave(self, now: float) -> None:
+        if now - self._before_t > 3.0:
+            self._before = self.locked_id
+        self._before_t = now
+
     def update(self, tracks: List[Track], now: float) -> Optional[Track]:
+        if self._before is not None and now - self._before_t < 3.0:
+            for t in tracks:
+                if t.track_id == self._before:
+                    self._before = None
+                    return self._lock(t, now, tracks)
         if self.locked_id is not None:
             for t in tracks:
                 if t.track_id == self.locked_id:
                     return self._lock(t, now, tracks)
             same = self._handover(tracks)
-            if same is not None:
-                return self._lock(same, now, tracks)  # same object, new tracker ID
+            if same is not None:                       # same object, new tracker ID
+                if self._far.get(same.track_id):
+                    self._leave(now)
+                return self._lock(same, now, tracks)
             if now - self._last_seen < self.lost_timeout:
                 return None  # temporarily lost, keep the lock
             new = [t for t in tracks if t.track_id not in self._others]
+            if tracks:
+                self._leave(now)
             self.locked_id = None
             if new:
                 return self._lock(max(new, key=self._score), now, tracks)

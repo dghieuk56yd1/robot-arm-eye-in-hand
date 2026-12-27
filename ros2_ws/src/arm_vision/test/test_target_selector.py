@@ -41,10 +41,24 @@ def test_new_id_same_object_keeps_lock():
     assert s2.update([other], 0.1) is None
 
 
-def test_only_one_of_class_moved_far_relocks_now():
+def test_only_one_of_class_moved_far_relocks_soon():
     s = TargetSelector(640, 480, lost_timeout=2.0)
     s.update([_t(1, cx=100, cy=100)], 0.0)
-    assert s.update([_t(9, cx=600, cy=440)], 0.1).track_id == 9
+    got = [s.update([_t(9, cx=600, cy=440)], 0.05 * i) for i in range(1, 9)]
+    assert got[:7] == [None] * 7 and got[7].track_id == 9
+
+
+def test_wrong_detection_far_away_does_not_take_the_lock():
+    s = TargetSelector(640, 480, lost_timeout=2.0)
+    ball, wrong = _t(1, cx=100, cy=100), _t(9, cx=600, cy=440, conf=0.3)
+    s.update([ball], 0.0)
+    assert all(s.update([wrong], 0.05 * i) is None for i in range(1, 6))
+    assert s.update([ball], 0.3).track_id == 1
+    # the ball is hidden for longer: the lock leaves, but comes back with the ball
+    for i in range(20):
+        last = s.update([wrong], 0.35 + 0.05 * i)
+    assert last.track_id == 9
+    assert s.update([ball, wrong], 1.5).track_id == 1
 
 
 def test_moving_locked_bottle_does_not_jump_to_the_other():
@@ -56,9 +70,10 @@ def test_moving_locked_bottle_does_not_jump_to_the_other():
     # bottle 1 is picked up: not detected for a while, only bottle 2 visible
     assert s.update([b], 0.1) is None
     assert s.update([b], 1.0) is None
-    # put down elsewhere with a new ID -> lock follows it, not bottle 2
+    # put down elsewhere with a new ID -> lock follows it (after 8 pictures), not bottle 2
     c = Track(3, "bottle", 0.7, 550, 100, 60, 120)
-    assert s.update([b, c], 1.2).track_id == 3
+    assert [s.update([b, c], 1.2 + 0.05 * i) for i in range(7)] == [None] * 7
+    assert s.update([b, c], 1.6).track_id == 3
 
 
 def test_after_timeout_prefers_new_id():

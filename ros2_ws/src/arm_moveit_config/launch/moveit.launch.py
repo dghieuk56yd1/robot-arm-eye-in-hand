@@ -32,7 +32,7 @@ def generate_launch_description():
         parameters=[moveit_config.to_dict(), {"publish_robot_description_semantic": True}])
 
     # A Servo "speed" is only how far ahead of the arm it puts the next point, the arm really moves at
-    # about a quarter of it: with the limits of joint_limits.yaml (kept for planning) the base could not
+    # about half of it: with the limits of joint_limits.yaml (kept for planning) the base could not
     # pass 0.45 rad/s. The real speed is limited in ibvs.yaml (max_joint_vel) and again in the ESP32.
     servo_limits = copy.deepcopy(moveit_config.joint_limits)
     for limit in servo_limits["robot_description_planning"]["joint_limits"].values():

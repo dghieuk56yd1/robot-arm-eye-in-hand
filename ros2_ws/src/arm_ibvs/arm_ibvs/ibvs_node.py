@@ -6,6 +6,9 @@ FOLLOW (follow:=true): only keep the object in the middle of the image, e.g. hel
 How fast ALIGN, APPROACH and FOLLOW go is decided by the fuzzy rules in speed.py.
 """
 import math
+import os
+import select
+import signal
 import time
 import xml.etree.ElementTree as ET
 from collections import deque
@@ -15,6 +18,7 @@ import numpy as np
 import rclpy
 from control_msgs.msg import JointJog
 from rclpy.duration import Duration
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
@@ -26,6 +30,7 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from vision_msgs.msg import Detection2D
 
 from arm_ibvs.ibvs import ground_axis, ibvs_joint_velocity, mean_axis, parse_objects
+from arm_ibvs.jerks import JerkLog
 from arm_ibvs.kinematics import Chain
 from arm_ibvs.planner import jaw_yaw, plan_line, plan_twist, time_path, wrap_half
 from arm_ibvs.speed import FuzzySpeed, MotionFilter, ServoModel
@@ -70,8 +75,8 @@ class IbvsNode(Node):
         d("speed_rules", [0.6, 1.5, 2.1, 2.4, 2.4, 2.7, 2.4, 3.3, 3.6])   # gain (1/s) of the 9 rules
         d("hand_accel", 0.4)                   # m/s^2: how suddenly the object may change its speed
         d("max_joint_vel", 0.7)                # rad/s, the base servo cannot do more than 0.78
-        d("jog_acc", [1.4, 3.5, 3.5, 3.5, 3.5])   # rad/s^2 per joint, just below the limits in the ESP32
-        d("jog_scale", 3.85)                   # Servo moves the arm at only 1/3.85 of the speed asked for
+        d("jog_acc", [1.2, 1.8, 1.8, 1.8, 1.8])   # rad/s^2 per joint, below the limits in the ESP32
+        d("jog_scale", 2.1)                    # Servo moves the arm at only 1/2.1 of the speed asked for
         d("servo_speed", [45.0, 60.0, 90.0, 120.0, 120.0])    # deg/s and deg/s^2 for J1..J5: must be the
         d("servo_accel", [90.0, 240.0, 240.0, 240.0, 240.0])  # limits in the ESP32 (config.h, main.cpp)
         d("arm_lag", 0.06)                     # s a servo is behind its signal
@@ -130,6 +135,7 @@ class IbvsNode(Node):
         self.objects = parse_objects(g("objects"))
         self.over = set(g("overrides"))
         self.cls = ""
+        self.new_cls = 0                       # pictures in a row that showed another class
         self.arm_joints = list(g("arm_joints"))
         self.ibvs_joints = [j for j in self.arm_joints if j not in g("locked_joints")]
         self.jog_acc = np.array([a for j, a in zip(self.arm_joints, g("jog_acc")) if j in self.ibvs_joints])
@@ -142,7 +148,7 @@ class IbvsNode(Node):
         self.track = MotionFilter(g("hand_accel"), still_radius=g("still_radius"))
         self.q = {}
         self.servos = ServoModel(g("servo_speed"), g("servo_accel"))
-        self.q_hist = deque(maxlen=100)        # (time, real joint positions) of the last 2 s
+        self.q_hist = deque(maxlen=400)        # (time, real joint positions) of the last 2 s
         self.q_img = {}                        # joint positions when the last picture was taken
         self.cam_chain = None
         self.tool_chain = None
@@ -155,6 +161,9 @@ class IbvsNode(Node):
         self.range = None
         self.range_t = -1e9
 
+        self.jerks = JerkLog(self.now())       # why the arm jerks: the user presses Enter when it does
+        self.keyboard = True
+        self.was_fresh = False
         self.state = S.WAIT
         self.state_t = self.now()
         self.align_count = 0
@@ -196,6 +205,7 @@ class IbvsNode(Node):
         self.create_timer(1.0 / g("rate"), self.step)
         self.create_timer(1.0, self.check_alone)
         self.get_logger().info("IBVS node up, waiting for robot_description / joint_states")
+        self.get_logger().info("Thấy tay GIẬT thì bấm Enter. Ctrl+C để dừng và xem vì sao giật")
 
     # ------------------------------------------------------------------ callbacks
     def now(self) -> float:
@@ -232,7 +242,12 @@ class IbvsNode(Node):
         # the class is fixed while the arm is grasping / carrying
         if msg.results and self.state in (S.WAIT, S.IDLE, S.SEARCH_GOTO, S.SEARCH_SWEEP, S.ALIGN):
             cls = msg.results[0].hypothesis.class_id
+            self.new_cls = self.new_cls + 1 if cls != self.cls else 0
+            if self.new_cls and self.now() - self.target_t < 1.0 and self.new_cls < 6:
+                return                         # one wrong name in between: do not leave the object for it
             if cls != self.cls:
+                if self.cls and self.state == S.ALIGN:
+                    self.jerks.event(self.now(), "name")
                 self.cls = cls
                 self.track.reset()             # other object, other height
                 self.target = self.held = None
@@ -285,8 +300,11 @@ class IbvsNode(Node):
             self.get_logger().info(f"ignored: '{self.cls}' {np.hypot(*place) * 100:.0f} cm from the base",
                                    throttle_duration_sec=2.0)
             return False
-        self.track.update(t, place)
-        return True
+        old, sure = self.track.pos, self.track.sure
+        used = self.track.update(t, place)
+        if used and sure and np.linalg.norm(self.track.pos - old) > self.track.max_jump:
+            self.jerks.event(now, "place")
+        return used
 
     def in_hand(self, box):
         """Centre (px) and depth (m) of an object that a hand holds at any height. How far away it is
@@ -583,8 +601,25 @@ class IbvsNode(Node):
         if self.state != S.WAIT or self.strikes > 12:
             raise SystemExit
 
+    def watch_jerks(self):
+        """Every step: note how the arm moves and whether the target is there; Enter = the user saw a jerk."""
+        now, fresh = self.now(), self.target_fresh()
+        looking = self.state in JOGGING or self.state in (S.SEARCH_GOTO, S.SEARCH_SWEEP)
+        if self.servos.t is not None:
+            self.jerks.step(now, self.servos.pos, self.track.speed,
+                            now - self.target_t < 0.25 if looking and self.target is not None else None)
+        if looking and fresh != self.was_fresh and self.target is not None:
+            self.jerks.event(now, "found" if fresh else "lost")
+        self.was_fresh = fresh
+        if self.keyboard and select.select([0], [], [], 0.0)[0]:
+            typed = os.read(0, 1024)
+            self.keyboard = bool(typed)            # no terminal: end of file at once
+            if typed:
+                self.get_logger().info(self.jerks.key(now))
+
     def step(self):
         self.pub_state.publish(String(data=self.state.name))
+        self.watch_jerks()
         if not self.servo_started:
             if self.servo_cli.service_is_ready():
                 self.servo_cli.call_async(Trigger.Request())
@@ -732,17 +767,22 @@ class IbvsNode(Node):
 
 
 def main():
-    # own Ctrl+C handling: ROS must still be up to stop a running trajectory
+    # own Ctrl+C handling: ROS must still be up to stop a running trajectory. A flag, because Python drops a
+    # KeyboardInterrupt that comes while it deletes something: the arm just went on
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = IbvsNode()
+    node, runner, ctrl_c = IbvsNode(), SingleThreadedExecutor(), []
+    signal.signal(signal.SIGINT, lambda *_: ctrl_c.append(True))
+    runner.add_node(node)
     try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, SystemExit):
-        node.halt()
-        time.sleep(0.2)                            # give the message time to leave
-    finally:
-        node.destroy_node()
-        rclpy.try_shutdown()
+        while not ctrl_c:
+            runner.spin_once(timeout_sec=0.1)
+    except SystemExit:
+        pass
+    node.halt()
+    time.sleep(0.2)                                # give the message time to leave
+    print(node.jerks.summary(), flush=True)
+    node.destroy_node()
+    rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
