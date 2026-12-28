@@ -101,6 +101,7 @@ Khoảng cách tới vật được tính từ **kích thước thật** của n
 - Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms.
 - Phím 5 ghi từng hình vào `logs/track_*.csv`: timestamp, vị trí vật (m), độ trễ (giây), còn cách đích (m), hệ số đang dùng. Mở được bằng Excel để vẽ biểu đồ.
 - Xem trực tiếp lúc đang chạy: mở cửa sổ khác, chạy `./scripts/check.sh`.
+- Driver camera (`usb_cam` 0.8.1) có lỗi: timestamp nó ghi chậm 0–1 giây, mỗi lần bật lệch một kiểu. `picture_clock.py` tự sửa lại, nên chỉ đo độ trễ ở `/vision/target`, đừng đo ở `/camera/image_raw`.
 
 ⚠️ Khi robot chạy, giữ tay ở gần **công tắc nguồn 5 V**. Có gì bất thường thì tắt ngay.
 
@@ -122,7 +123,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 2. Thêm một dòng vào `objects`: `- "cup height=0.03 size=0.08 grip=30"`. `height` là độ cao tâm vật (m), `size` là cạnh dài nhất nhìn từ trên (m), `grip` là góc kẹp (độ).
 3. Chạy lại `./scripts/start.sh`.
 
-**Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ). Robot nhận kém ở cảnh nào thì quay thêm đúng cảnh đó rồi train lại:
+**Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ). Repo đã có sẵn model train rồi, `arm_objects.pt`, chạy được ngay. Robot nhận kém ở cảnh nào thì quay thêm đúng cảnh đó rồi train lại:
 1. Chạy `./scripts/start.sh`, chọn 2, tay tới tư thế tìm thì bấm Ctrl+C: tay đứng yên. Mở cửa sổ khác: `./scripts/label.sh`, gõ tiếng Anh.
 2. Để **một** vật trong hình, bấm `v` để quay. Cầm vật đi chậm khoảng 40 giây: gần, xa, sát mép hình, xoay, bị ngón tay che một phần, đặt xuống bàn rồi cầm lên. Bấm `v` để dừng.
 3. Hình đầu tiên hiện ra: kéo chuột khoanh sát vật, bấm 1 (chai), 2 (cam) hoặc 3 (bóng), rồi Enter. Các hình sau máy tự khoanh (SAM 2; máy không có card NVIDIA thì lâu).
@@ -169,13 +170,13 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `no ESP32 serial port found` | kiểm tra cáp USB. Ubuntu 22.04 đôi khi chiếm cổng CH340: `sudo apt remove brltty` rồi cắm lại |
 | `Permission denied` ở cổng USB | khởi động lại máy sau khi chạy `install.sh` |
 | `wrist camera not found` | cắm lại camera. Dùng camera khác: `VIDEO=/dev/video2 ./scripts/start.sh` |
-| `ESP32 rebooted (reason 9: BROWNOUT)` | nguồn servo yếu, hoặc chưa rút jumper 5V–V |
+| `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
-| Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, đo 5 V ở hàng V–G lúc tay chạy (phải ≥ 4,8 V, thấp hơn thì dùng dây nguồn to hơn), siết horn; vẫn bị thì thay servo đế |
+| Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, siết horn, tắt `start.sh` rồi chạy `./scripts/test_power.sh` để đo nguồn lúc 1, 3 và 5 servo cùng chạy (hàng V–G phải ≥ 4,8 V, cần đồng hồ đo); vẫn bị thì thay servo đế |
 | `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |
 | Kẹp chưa tới vật | giảm `min_tool_z` bớt 0.005 |
@@ -202,9 +203,10 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (A
 | `ros2_ws/src/arm_description` | mô hình robot (URDF) |
 | `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32 |
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
-| `ros2_ws/src/arm_vision` | nhận dạng và bám vật |
+| `ros2_ws/src/arm_vision` | nhận dạng và bám vật, sửa timestamp của camera (`picture_clock.py`) |
 | `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, mạng GRU đoán vị trí vật (`predictor.py`), mạng chọn hệ số điều khiển (`gain.py`), Kalman và luật mờ (`speed.py`) |
-| `scripts`, `tools` | các lệnh chạy, công cụ calibrate |
+| `scripts`, `tools` | các lệnh chạy, công cụ calibrate, train, thử servo và nguồn |
+| `arm_objects.pt` | model YOLO đã train bằng ảnh của chính robot này: chai, cam, bóng nhỏ |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.
 
