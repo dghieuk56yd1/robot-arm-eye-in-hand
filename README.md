@@ -175,7 +175,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
-| Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo có bị sụt áp không và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
+| Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo đế yếu, bị kẹt hay sụt áp và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, siết horn, tắt `start.sh` rồi chạy `./scripts/test_power.sh` để đo nguồn lúc 1, 3 và 5 servo cùng chạy (hàng V–G phải ≥ 4,8 V, cần đồng hồ đo); vẫn bị thì thay servo đế |

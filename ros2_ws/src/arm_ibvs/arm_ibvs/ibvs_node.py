@@ -188,7 +188,8 @@ class IbvsNode(Node):
         self.state = S.WAIT
         self.state_t = self.now()
         self.align_count = 0
-        self.resting = False                   # following: close enough to an object that lies still
+        self.resting = False                   # close enough to an object that lies still
+        self.near_t = 0.0                      # since then the arm has been nearly there
         self.path, self.path_goal = [], None
         self.axis, self.axis_t = [], -1.0      # directions of the object on the table
         self.twist_down = self.twist_pose = None
@@ -395,6 +396,7 @@ class IbvsNode(Node):
         self.state_t = self.now()
         self.align_count = 0
         self.resting = False
+        self.near_t = self.state_t
 
     def ready(self) -> bool:
         return (self.cam_chain is not None and self.fx is not None
@@ -808,12 +810,21 @@ class IbvsNode(Node):
                                         self.speed * self.max_vel, q, lo, hi,
                                         self.g("limit_margin"), v_obj, posture)
             still = self.track.still_for(self.now())
-            # A base with friction creeps and jumps: sent on to the last millimetre, it never comes to rest
-            self.resting = st == S.FOLLOW and still > 0.7 and distance < (0.02 if self.resting else 0.01)
+            # A base with friction creeps and jumps: sent on to the last millimetre, it never comes to rest. So follow
+            # to 1 cm only, and before grasping be content with more and more if it takes longer than 4 s
+            if distance > 0.04:
+                self.near_t = self.now()
+            tol = self.g("align_tol") * float(np.clip(self.now() - self.near_t - 3.0, 1.0, 2.5))
+            centred = max(abs(e[0]), abs(e[1])) < tol
+            if st == S.FOLLOW:
+                self.resting = still > 0.7 and distance < (0.02 if self.resting else 0.01)
+            else:
+                self.resting = (centred and tol > self.g("align_tol") and self.track.speed < 0.05
+                                and (st == S.ALIGN or abs(e[2]) < self.g("depth_tol")))
             self.drive(np.zeros(len(qd)) if self.resting else qd)
             self.add_axis_sample()
 
-            centred = max(abs(e[0]), abs(e[1])) < self.g("align_tol") and still > self.g("still_time")
+            centred = centred and still > self.g("still_time")
             if t_in % 1.0 < 1.0 / self.g("rate"):
                 self.get_logger().info(f"{st.name}: {distance * 100:.1f} cm to go, object moves "
                                        f"{self.track.speed * 100:.0f} cm/s -> gain {self.gain:.1f} (err x {e[0]:+.3f} "
@@ -849,12 +860,13 @@ class IbvsNode(Node):
 
         elif st == S.PLACE:
             if self.goto_pose(self.place_pose()):
-                self.gripper(self.g("gripper_open"))
                 self.set_state(S.RELEASE)
 
         elif st == S.RELEASE:
             self.stop()
-            if t_in > self.g("gripper_wait"):
+            if t_in > 0.5:                         # a weak base still turns the last few degrees until then
+                self.gripper(self.g("gripper_open"))
+            if t_in > 0.5 + self.g("gripper_wait"):
                 self.target = None
                 self.look = self.home[0]
                 self.set_state(S.SEARCH_GOTO)

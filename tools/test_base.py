@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""How fast does the base really turn? A servo does not tell, but the camera on the wrist sees when the picture stops
-moving. Turns the base alone, then while other servos run, too, and writes what it reached into ibvs.yaml: start.sh
-never asks for more, or the arm swings to and fro after its own movement. No ROS, no YOLO.
+"""How does the base really turn? A servo does not tell, but the picture of the camera on the wrist moves with it.
+Turns the base alone, then while other servos run, too, compares it with what the ESP32 told the servo, and writes the
+speed it reached into ibvs.yaml: start.sh never asks for more, or the arm swings to and fro after its own movement.
+No ROS, no YOLO.
 
   ./scripts/test_base.sh        (close start.sh first)
 """
@@ -15,9 +16,11 @@ import cv2
 import numpy as np
 
 from arm_cli import Arm
-from test_servo import Test
+from test_servo import FIRMWARE, Test
 
-SETTINGS = Path(__file__).resolve().parent.parent / "ros2_ws/src/arm_ibvs/config/ibvs.yaml"
+REPO = Path(__file__).resolve().parent.parent
+SETTINGS = REPO / "ros2_ws/src/arm_ibvs/config/ibvs.yaml"
+LOG = REPO / "logs/test_base.csv"      # every turn: what the ESP32 told the servo, and what the picture did
 ESP32 = (45, 90)                       # deg/s and deg/s^2: the ESP32 lets the base go no faster (main.cpp)
 POSE = [0.0, 0.0, 79.0, 0.0, 83.0]     # deg, about the search pose: the camera looks at the table, finger tips 14 cm up
 WAYS = (10, 25, 50, 50, 25, 10)        # deg, there and back
@@ -25,6 +28,8 @@ SHARE = 0.2                            # below this part of its top speed the ba
 SHAKE = [0.0, 4.0, 4.0, 0.0, 6.0]      # deg: so far the other joints go to and fro to load the supply,
 LOAD_S = 1.0                           # s, while the base starts its longest way
 GOOD = 0.8                             # of what the ESP32 allows
+CREEP, STUCK = 4.0, 3.0                # deg/s of the slow turns; deg of friction or play from which it disturbs
+STEP, CLOCK = 0.02, np.arange(0.0, 6.0, 0.02)      # s, the times at which the turns are compared
 
 
 def sideways(before, now) -> float:
@@ -72,76 +77,114 @@ class Eye:
         """Times and speeds since `start`; one wrong picture in between does not count"""
         t, v = np.array([x for x in self.speeds if x[0] > start and x[1] == x[1]] or [(start, 0.0)]).T
         v = np.pad(v, 1, mode="edge")
-        return t, np.abs(np.median([v[:-2], v[1:-1], v[2:]], axis=0))
+        return t, np.median([v[:-2], v[1:-1], v[2:]], axis=0)
 
 
 def turn(test, eye, angle, load=False):
-    """Turn the base to `angle` as fast as it can. -> s it was moving, s from the command until it stood;
-    None if the camera could not tell"""
-    start = time.time()
+    """Turn the base to `angle` as fast as it can. -> s from the command until it stood, deg the ESP32 had told the
+    servo and px the picture had moved at every moment of CLOCK; None if the camera could not tell"""
+    start, told = time.time(), []
     test.arm.q[0] = angle
     while time.time() - start < 12.0:
         now = time.time() - start
         side = 0 if not load or now > LOAD_S else 1 if int(now / 0.25) % 2 else -1
         test.arm.q[1:5] = [p + side * s for p, s in zip(POSE[1:], SHAKE[1:])]
-        test.wait(0.05)
+        test.wait(0.05, told)
         t, v = eye.since(start)
-        if len(t) < 10 or v.max() < 20.0 or t[-1] < time.time() - 0.3:
+        fast = np.abs(v)
+        if len(t) < 10 or fast.max() < 20.0 or t[-1] < time.time() - 0.3:
             continue
-        moving = t[v > SHARE * np.percentile(v[v > 0.3 * v.max()], 80)]
+        moving = t[fast > SHARE * np.percentile(fast[fast > 0.3 * fast.max()], 80)]
         if t[-1] - moving[-1] > 0.8 and moving[-1] - moving[0] > 0.2:
-            return moving[-1] - moving[0] + 0.03, moving[-1] - start
+            v[t > moving[-1] + 0.3] = 0.0                        # it stands: what is left are errors of the picture
+            moved = np.interp(CLOCK, t - start, np.cumsum(v * np.diff(t, prepend=start)))
+            t, law = np.array(told).T
+            return moving[-1] - start, np.abs(np.interp(CLOCK, t - start, law) - law[0]), np.abs(moved)
     return None
 
 
-def duration(way, speed, accel):
-    """s a base with this top speed and acceleration needs for `way` deg, without the slow start and end (see SHARE)"""
-    top = np.minimum(speed, np.sqrt(way * accel))
-    return way / top + (1 - 2 * SHARE) * top / accel
+def fit(turns):
+    """Which base would have moved like that? -> its deg/s and deg/s^2, how well that explains the pictures (deg),
+    and px the picture moves per deg"""
+    speed, accel, late = [x.ravel() for x in np.meshgrid(
+        np.arange(8.0, 60.0), np.array([8, 11, 15, 20, 25, 30, 35, 40, 50, 60, 75, 90, 120.0]), np.arange(0.05, 0.7, 0.05))]
+    both = own = seen = 0.0
+    for _, told, moved in turns:
+        at = v = np.zeros(len(speed))
+        for k, t in enumerate(CLOCK):
+            ahead = np.interp(t - late, CLOCK, told) - at
+            want = np.sign(ahead) * np.minimum(np.sqrt(2 * accel * np.abs(ahead)), speed)
+            v = v + np.clip(want - v, -accel * STEP, accel * STEP)
+            at = at + v * STEP
+            both, own, seen = both + at * moved[k], own + at * at, seen + moved[k] ** 2
+    px = both / np.maximum(own, 1e-9)
+    error = np.sqrt(np.maximum(seen - px * both, 0.0) / (len(CLOCK) * len(turns))) / np.maximum(px, 1e-9)
+    i = int(np.argmin(error))
+    return min(speed[i], ESP32[0]), min(accel[i], ESP32[1]), error[i], px[i]
 
 
-def fit(ways, times):
-    """-> deg/s, deg/s^2 that explain the times best"""
-    speed, accel = np.meshgrid(np.arange(5.0, 61.0), np.arange(10.0, 151.0, 2.0))
-    error = sum((duration(w, speed, accel) - t) ** 2 for w, t in zip(ways, times))
-    best = np.unravel_index(np.argmin(error), error.shape)
-    return min(float(speed[best]), ESP32[0]), min(float(accel[best]), ESP32[1])
+def friction(test, eye, px):
+    """Creeps to and fro. -> deg the command has to turn back until the base follows by 1 deg, less that one"""
+    test.go_all(POSE, 25)
+    out = []
+    for angle in (8, -8, 8, -8, 8):
+        test.wait(0.7)
+        start, told, first = time.time(), [], test.arm.q[0]
+        test.go(0, angle, CREEP, told)
+        t, v = eye.since(start)
+        moved = np.abs(np.cumsum(v * np.diff(t, prepend=start))) / px
+        at, law = np.array(told).T
+        i = int(np.argmax(moved > 1.0))
+        out.append(abs(np.interp(t[i], at, law) - first) - 1.0 - 0.1 * CREEP if i else abs(angle - first))
+    return max(float(np.median(out[1:])), 0.0)           # not the first one: nobody knows how it stood before
 
 
 def measure(test, eye):
-    """-> (deg/s, deg/s^2) of the base alone, deg/s while other servos run, too; None if the camera could not tell"""
-    ways, times, late = [], [], {False: [], True: []}
-    for way, load in [(w, False) for w in WAYS] + [(WAYS[2], True)] * 2:
+    """-> the turns of the base alone and with other servos running, too: {way: [turn, ...]}, or None"""
+    alone, loaded = {w: [] for w in WAYS}, []
+    for way, load in [(w, False) for w in WAYS] + [(max(WAYS), True)] * 2:
         test.go(0, -way / 2, 10)       # to where these turns begin
         test.wait(1.0)
         for angle in (way / 2, -way / 2):
             found = turn(test, eye, angle, load)
             print(f"      quay {way} độ{', các servo khác cùng chạy' if load else ''}: "
-                  + (f"{found[1]:.1f} giây" if found else "không đo được"))
-            if found and not load:
-                ways.append(way)
-                times.append(found[0])
-            if found and way == WAYS[2]:
-                late[load].append(found[1])
-        if not times:
+                  + (f"{found[0]:.1f} giây" if found else "không đo được"))
+            if found:
+                (loaded if load else alone[way]).append(found)
+        if not any(alone.values()):
             return None                # an empty table: do not go on for minutes
-    if len(set(ways)) < len(set(WAYS)) or not all(late.values()):
-        return None
-    alone = fit(ways, times)
-    return alone, alone[0] * float(np.clip(1 - (np.median(late[True]) - np.median(late[False])) / LOAD_S, 0.2, 1.0))
+    return (alone, loaded) if all(alone.values()) and loaded else None
 
 
-def verdict(alone, loaded):
-    """deg/s of the base alone and while other servos run, too. -> lines to print"""
+def table(turns, px):
+    """What the ESP32 told the servo and what the base did, on average"""
+    told, real = (np.mean([t[i] for t in turns], axis=0) for i in (1, 2))
+    at = np.arange(0.25, max(t[0] for t in turns) + 0.25, 0.25)
+    for name, row, form in (("giây", at, "5.2f"), ("ESP32 ra lệnh", np.interp(at, CLOCK, told), "5.0f"),
+                            ("đế thật", np.interp(at, CLOCK, real / px), "5.0f")):
+        print(f"  {name:14s}" + "".join(f"{x:{form}}" for x in row))
+
+
+def verdict(alone, loaded, stuck, esp32_s):
+    """deg/s of the base alone and while other servos run, too, its friction or play (deg) and how long the ESP32 took
+    for the longest way (s). -> lines to print"""
+    way = max(WAYS)
+    if esp32_s > 1.3 * (way / ESP32[0] + ESP32[0] / ESP32[1]):
+        return [f"ESP32 ra lệnh quá chậm ({esp32_s:.1f} giây cho {way} độ): nạp lại firmware rồi chạy lại bài này."]
     if loaded < 0.75 * alone:
         return ["SỤT ÁP: các servo khác cùng chạy thì đế chậm hẳn, tức là nguồn 5 V hoặc dây nguồn yếu.",
                 "Chạy ./scripts/test_power.sh để đo, thêm dây to 1-1.5 mm2 cho cả V và G, nguồn cần từ 10 A."]
-    if alone >= GOOD * ESP32[0]:
+    if alone >= GOOD * ESP32[0] and stuck < STUCK:
         return ["Đế khỏe, quay đủ nhanh cả khi các servo khác cùng chạy."]
-    return ["ĐẾ YẾU ngay cả khi quay một mình. Làm lần lượt, mỗi bước xong chạy lại bài này:",
-            "Bước 1: tắt nguồn 5 V, xoay đế bằng tay: nặng hoặc kẹt thì nới ốc đế, gỡ dây bị vướng, siết vít giữa horn.",
-            "Bước 2: ./scripts/test_power.sh, đo V-G lúc đế đang quay, phải từ 4.8 V trở lên.",
-            "Bước 3: cả hai đều tốt thì thay servo đế."]
+    out = ["Các servo khác cùng chạy mà đế không chậm thêm: không phải do chúng làm sụt áp."]
+    if stuck >= STUCK:
+        out.append(f"ĐẾ BỊ KẸT hoặc LỎNG: đổi chiều thì lệnh phải đi trước {stuck:.0f} độ đế mới nhúc nhích.")
+    if alone < GOOD * ESP32[0]:
+        out.append("ĐẾ YẾU: quay một mình cũng chậm.")
+    return out + ["Làm lần lượt, mỗi bước xong chạy lại bài này. Bước 1: tắt nguồn 5 V, xoay đế bằng tay. Nặng thì nới "
+                  "ốc đế, gỡ dây bị vướng; lỏng thì siết vít giữa horn.",
+                  "Bước 2: ./scripts/test_power.sh, đo V-G lúc đế đang quay, phải từ 4.8 V trở lên.",
+                  "Bước 3: cả hai đều tốt thì thay servo đế."]
 
 
 def save(speed, accel):
@@ -155,7 +198,7 @@ def save(speed, accel):
 
 
 def main(arm, eye):
-    arm.ask_version()                  # waits until the first state has arrived
+    version = arm.ask_version()        # and waits until the first state has arrived
     if arm.state is None:
         raise SystemExit("!! ESP32 không trả lời: cắm lại cáp USB rồi chạy lại.")
     if not eye.speeds:
@@ -173,20 +216,36 @@ def main(arm, eye):
     test.go(0, 0.0, 10)
     test.go_all(POSE, 25)
     found = measure(test, eye)
+    if found:
+        alone, others = found
+        print("      quay chậm qua lại để đo ma sát")
+        speed, accel, error, px = fit([t for turns in alone.values() for t in turns])
+        stuck = friction(test, eye, px)
     test.go(0, 0.0, 10)
     test.go_all([0.0] * 5, 25)
     print("\n=== KẾT QUẢ, chụp màn hình từ đây ===")
     if not found:
         raise SystemExit("Không đo được: camera thấy quá ít chi tiết. Thêm đèn, đặt thêm vài vật lên bàn rồi chạy lại.")
-    (speed, accel), loaded = found
-    print(f"Đế quay một mình: {speed:.0f} độ/giây, tăng tốc {accel:.0f} độ/giây² (ESP32 cho phép {ESP32[0]} và {ESP32[1]})")
-    print(f"Các servo khác cùng chạy: {loaded:.0f} độ/giây")
+    long = alone[max(WAYS)]
+    later = np.median([t[0] for t in others]) - np.median([t[0] for t in long])
+    loaded = speed * float(np.clip(1 - later / LOAD_S, 0.2, 1.0))
+    esp32_s = float(np.median([CLOCK[np.argmax(t[1] > 0.98 * t[1].max())] for t in long]))
+    newest = int(re.search(r"VERSION = (\d+)", FIRMWARE.read_text()).group(1))
+    print(f"Firmware trên ESP32: bản {'?' if version is None else version} (mới nhất là {newest}). Quay {max(WAYS)} độ, góc tại từng thời điểm:")
+    table(long, px)
+    print(f"Đế quay nhanh nhất {speed:.0f} độ/giây, tăng tốc {accel:.0f} độ/giây² (ESP32 cho phép {ESP32[0]} và "
+          f"{ESP32[1]}), sai số {error:.1f} độ")
+    print(f"Các servo khác cùng chạy: {loaded:.0f} độ/giây. Đổi chiều: lệnh đi trước {stuck:.1f} độ đế mới theo")
     print("KẾT LUẬN")
-    for line in verdict(speed, loaded):
+    for line in verdict(speed, loaded, stuck, esp32_s):
         print("- " + line)
     accel *= loaded / speed
     save(loaded, accel)
     print(f"Đã ghi {loaded:.0f} và {accel:.0f} vào ibvs.yaml, start.sh dùng luôn.")
+    LOG.parent.mkdir(exist_ok=True)
+    rows = [(way, i, t, a, b / px) for way, turns in alone.items() for i, x in enumerate(turns)
+            for t, a, b in zip(CLOCK, x[1], x[2])]
+    np.savetxt(LOG, rows, "%.2f", ",", header="way_deg,turn,time_s,esp32_deg,base_deg", comments="")
     print("Tay đang đứng thẳng: đỡ tay trước khi tắt nguồn 5 V.")
 
 
