@@ -74,6 +74,19 @@ def test_ibvs_converges():
     assert abs(e[2]) < 0.005, e
 
 
+def test_slow_base_slows_all_joints():
+    """No joint faster than its own servo can, and the object still moves straight to the aim."""
+    chain = Chain(URDF, "base_link", "opt")
+    q = {"joint1": 0.0, "joint2": 0.35, "joint3": 0.9, "joint4": 1.2, "joint5": 0.0}
+    jc = chain.jacobian(q, NAMES, frame="tip")
+    s, goal = np.array([0.4, 0.3, 0.2]), np.array([0.0, 0.0, 0.2])
+    free, _ = ibvs_joint_velocity(s, goal, jc, gain=3.0, max_vel=100.0)
+    top = np.array([0.25, 0.7, 0.7, 0.7])
+    qd, _ = ibvs_joint_velocity(s, goal, jc, gain=3.0, max_vel=top)
+    assert np.all(np.abs(qd) <= top + 1e-9) and np.isclose(np.max(np.abs(qd) / top), 1.0)
+    assert np.allclose(qd / np.linalg.norm(qd), free / np.linalg.norm(free))
+
+
 def test_joint_at_limit_is_left_out():
     from arm_ibvs.ibvs import avoid_limits
 

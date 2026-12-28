@@ -91,11 +91,11 @@ Phím 5 để xem riêng phần bám:
 2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
 3. Mất vật quá 1,5 giây thì tay về tư thế tìm, nhìn về phía vật vừa đi, rồi đế quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
 
-Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Trong mô phỏng, tay bám tốt tới khoảng 15 cm/giây; nhanh hơn nữa thì servo đế không theo kịp. Trên tay thật nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
+Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Bám kịp vật nhanh tới đâu là do servo đế: đế khỏe (45°/giây) theo được khoảng 15 cm/giây, đế của tay này đo ngày 28/12/2026 chỉ quay khoảng 18°/giây nên theo được khoảng 7 cm/giây. Đo lại đế bằng `./scripts/test_base.sh`. Nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
-**Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V). Phím 5 còn cho biết vật **chạy ra khỏi hình** (đưa chậm hơn, dưới khoảng 15 cm/giây: servo đế chỉ quay tối đa 45°/giây) hay **YOLO không nhận ra** (thêm đèn, train thêm).
+**Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V). Phím 5 còn cho biết vật **chạy ra khỏi hình** (đưa chậm hơn; vật nằm yên mà vẫn vậy thì đo đế bằng `./scripts/test_base.sh`) hay **YOLO không nhận ra** (thêm đèn, train thêm).
 
 **Độ trễ:** mỗi hình mang theo timestamp lúc camera chụp, nên độ trễ được tính riêng cho từng hình.
 - Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms. Chỉ tính lúc đang thấy vật.
@@ -117,6 +117,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
 | Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), tăng giảm tốc `jog_acc` (nhỏ = êm hơn). Hệ số do mạng chọn (`gain_net`), tắt mạng thì theo bảng luật mờ `speed_rules` |
 | Tốc độ lúc di chuyển, đặt vật | `goto_max_vel` |
+| Sức thật của servo đế | số đầu của `servo_speed` và `servo_accel`: `./scripts/test_base.sh` tự đo và ghi vào. Tay không bao giờ chạy quá 90% số này |
 
 **Thêm loại vật mới:**
 1. Thêm tên (theo tên lớp COCO, ví dụ `cup`) vào `target_classes` trong `ros2_ws/src/arm_vision/config/vision.yaml`.
@@ -153,7 +154,7 @@ Kết quả trên 1024 chuyển động mạng chưa gặp lúc train, luật m�
 | chạy chậm | 1,29 → 1,08 | 11,0 → 9,1 |
 | chạy nhanh | 5,93 → 5,66 | 22,0 → 18,2 |
 
-Đó cũng là số trong mô phỏng. Khớp đế quay tối đa 45°/giây (khoảng 20 cm/giây ở chỗ gắp), vật chạy nhanh hơn thế thì hệ số nào cũng không theo kịp.
+Đó cũng là số trong mô phỏng, với đế khỏe quay được 45°/giây (khoảng 20 cm/giây ở chỗ gắp). Vật chạy nhanh hơn đế thì hệ số nào cũng không theo kịp.
 
 **Vật tròn gắp lệch** (vật phải lọt giữa hai ngón khi kẹp mở hết): bật `start.sh` (để menu chờ, không chọn gì), mở cửa sổ khác và thử, mỗi lần đổi một số:
 ```bash
@@ -174,6 +175,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
+| Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo có bị sụt áp không và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, siết horn, tắt `start.sh` rồi chạy `./scripts/test_power.sh` để đo nguồn lúc 1, 3 và 5 servo cùng chạy (hàng V–G phải ≥ 4,8 V, cần đồng hồ đo); vẫn bị thì thay servo đế |
@@ -205,7 +207,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (A
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật, sửa timestamp của camera (`picture_clock.py`) |
 | `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, mạng GRU đoán vị trí vật (`predictor.py`), mạng chọn hệ số điều khiển (`gain.py`), Kalman và luật mờ (`speed.py`) |
-| `scripts`, `tools` | các lệnh chạy, công cụ calibrate, train, thử servo và nguồn |
+| `scripts`, `tools` | các lệnh chạy, công cụ calibrate, train, thử servo, đế và nguồn |
 | `arm_objects.pt` | model YOLO đã train bằng ảnh của chính robot này: chai, cam, bóng nhỏ |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.

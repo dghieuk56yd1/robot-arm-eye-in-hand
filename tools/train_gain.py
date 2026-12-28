@@ -156,7 +156,8 @@ def follow(s, gain, nets=1):
     law, servo, base, tower = told.copy(), told.copy(), told[0].copy(), told[0].copy()   # ESP32, servo, play, swinging
     law_v, wish, going = np.zeros((3, 3, n), F)      # speed after the motion law; rad/s asked for, and done
     tower_v, last = 0 * one, START * one
-    acc = np.array([SET["jog_acc"][i] * DT for i in (0, 1, 1)], F)[:, None]
+    acc = np.array([min(SET["jog_acc"][i], 0.9 * np.radians(SET["servo_accel"][i])) * DT for i in (0, 1, 1)], F)[:, None]
+    top = [min(SET["max_joint_vel"], 0.9 * np.radians(SET["servo_speed"][i])) for i in (0, 1)]
     law_acc = np.radians([SET["servo_accel"][i] for i in (0, 1, 1)], dtype=F)[:, None] / rad * STEP
     law_max = np.radians([SET["servo_speed"][i] for i in (0, 2, 2)], dtype=F)[:, None] / rad
     kept, lag = 32, int(round(SET["arm_lag"] / STEP))                        # the last 32 parts, for the late pictures
@@ -190,12 +191,12 @@ def follow(s, gain, nets=1):
         own = wish / rad * np.stack([told[1], one, one])                     # m/s
         distance = np.sqrt((error ** 2).sum(0)) + 1e-6
         x = inputs(distance, speed, (v * error).sum(0) / distance, (own * error).sum(0) / distance,
-                   np.clip(t - f.t, 0.0, 0.6), f.jitter, np.abs(wish[0]) / SET["max_joint_vel"], last)
+                   np.clip(t - f.t, 0.0, 0.6), f.jitter, np.abs(wish[0]) / top[0], last)
         ready = (t - seen < a["patience"]) & (f.count >= 3)
         last = np.where(ready, gain(x, distance, speed), START)
         w = (last * error + v) * rad / np.stack([np.maximum(told[1], 0.1), one, one])
-        load = np.maximum(np.abs(w[0]), np.abs(w[1]) * (one + down) + np.abs(w[2]))
-        w = w * ready * np.minimum(1.0, SET["max_joint_vel"] / np.maximum(load, 1e-9))
+        load = np.maximum(np.abs(w[0]) / top[0], (np.abs(w[1]) * (one + down) + np.abs(w[2])) / top[1])
+        w = w * ready * np.minimum(1.0, 1.0 / np.maximum(load, 1e-9))
         change = w - wish
         wish = wish + change * np.minimum(1.0, (acc / np.maximum(np.abs(change), 1e-9)).min(0))
         going = going + (wish - going) * DT / (DT + a["moveit"])

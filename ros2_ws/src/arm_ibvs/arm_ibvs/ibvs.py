@@ -52,12 +52,13 @@ def avoid_limits(solve, n: int, q: Optional[Sequence[float]] = None,
 def ibvs_joint_velocity(
     s: np.ndarray, s_star: np.ndarray, j_cam: np.ndarray, gain: float,
     weights: Tuple[float, float, float] = (1.0, 1.0, 1.0), damping: float = 0.02,
-    max_vel: float = 0.5, q=None, lower=None, upper=None, margin: float = 0.08,
+    max_vel=0.5, q=None, lower=None, upper=None, margin: float = 0.08,
     v_obj=None, posture=None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Return (q_dot, e). `j_cam` is 6xN in the optical frame. With q/lower/upper, joints at a
     limit are left out (see avoid_limits). `v_obj` (m/s, optical frame): the object's own speed.
-    `posture` (rad/s): joint motion wanted besides, done only as far as it does not disturb the image."""
+    `posture` (rad/s): joint motion wanted besides, done only as far as it does not disturb the image.
+    `max_vel` (rad/s): one number or one per joint."""
     e = s - s_star
     w = np.diag(weights)
     lx = interaction_matrix(*s)
@@ -76,9 +77,9 @@ def ibvs_joint_velocity(
         return out
 
     q_dot = avoid_limits(solve, j_cam.shape[1], q, lower, upper, margin)
-    peak = np.max(np.abs(q_dot)) if q_dot.size else 0.0
-    if peak > max_vel:
-        q_dot *= max_vel / peak                         # keep direction, limit speed
+    peak = np.max(np.abs(q_dot) / max_vel) if q_dot.size else 0.0
+    if peak > 1.0:
+        q_dot /= peak                                   # keep direction, limit speed
     return q_dot, e
 
 

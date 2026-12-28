@@ -25,7 +25,8 @@ ADVICE = {
     "move": "Chạy êm hơn: SPEED=0.6 ./scripts/start.sh",
 }
 SEEING = "YOLO nhận chập chờn: thêm đèn, quay video đúng cảnh đó rồi train lại (README mục 4)."
-TOO_FAST = "Vật hay chạy ra khỏi hình: đưa chậm hơn, dưới khoảng 15 cm/giây thì tay theo kịp."
+TOO_FAST = ("Vật hay ra khỏi hình: đưa chậm hơn. Vật nằm yên mà vẫn vậy thì đế quay không kịp lệnh: "
+            "tắt start.sh, chạy ./scripts/test_base.sh để đo đế.")
 
 
 class JerkLog:

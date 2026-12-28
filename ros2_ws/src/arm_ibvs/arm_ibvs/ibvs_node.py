@@ -84,11 +84,11 @@ class IbvsNode(Node):
         d("predictor", "predictor.npz")        # neural network that looks ahead, see predictor.py; none = off
         d("look_ahead", 0.06)                  # s: aim at where the object will be after this time
         d("track_log", "")                     # file for the measured movement (follow only), to train the network
-        d("max_joint_vel", 0.7)                # rad/s, the base servo cannot do more than 0.78
-        d("jog_acc", [1.2, 1.8, 1.8, 1.8, 1.8])   # rad/s^2 per joint, below the limits in the ESP32
+        d("max_joint_vel", 0.7)                # rad/s and rad/s^2 per joint, never more than 90 % of what the
+        d("jog_acc", [1.2, 1.8, 1.8, 1.8, 1.8])   # servo really reaches (see below)
         d("jog_scale", 2.1)                    # Servo moves the arm at only 1/2.1 of the speed asked for
-        d("servo_speed", [45.0, 60.0, 90.0, 120.0, 120.0])    # deg/s and deg/s^2 for J1..J5: must be the
-        d("servo_accel", [90.0, 240.0, 240.0, 240.0, 240.0])  # limits in the ESP32 (config.h, main.cpp)
+        d("servo_speed", [45.0, 60.0, 90.0, 120.0, 120.0])    # deg/s and deg/s^2 that J1..J5 really reach, at
+        d("servo_accel", [90.0, 240.0, 240.0, 240.0, 240.0])  # most the limits in the ESP32 (config.h, main.cpp)
         d("arm_lag", 0.06)                     # s a servo is behind its signal
         d("reach", [0.10, 0.42])               # m from the base: anything seen nearer / further is ignored
         d("still_radius", 0.008)               # m: only an object that stays within this distance ...
@@ -148,7 +148,12 @@ class IbvsNode(Node):
         self.new_cls = 0                       # pictures in a row that showed another class
         self.arm_joints = list(g("arm_joints"))
         self.ibvs_joints = [j for j in self.arm_joints if j not in g("locked_joints")]
-        self.jog_acc = np.array([a for j, a in zip(self.arm_joints, g("jog_acc")) if j in self.ibvs_joints])
+        # A servo that cannot keep up is elsewhere than the program thinks: a still object then seems to run, and the
+        # arm swings to and fro after its own movement. So never ask for more than the servo surely has
+        sure = 0.9 * np.array([g("servo_speed"), g("servo_accel")])
+        used = [j in self.ibvs_joints for j in self.arm_joints]
+        self.max_vel = np.minimum(g("max_joint_vel"), np.radians(sure[0]))[used]
+        self.jog_acc = np.minimum(g("jog_acc"), np.radians(sure[1]))[used]
         self.follow = bool(g("follow"))
         self.speed = float(np.clip(g("speed"), 0.2, 1.0))
         if g("speed") > 1.0:
@@ -163,7 +168,7 @@ class IbvsNode(Node):
         self.score = Score()                   # network against Kalman filter, measured on the real arm
         self.delay = Delay()                   # how old the pictures are, from their time stamps
         self.q = {}
-        self.servos = ServoModel(g("servo_speed"), g("servo_accel"))
+        self.servos = ServoModel(*sure)
         self.q_hist = deque(maxlen=400)        # (time, real joint positions) of the last 2 s
         self.q_img = {}                        # joint positions when the last picture was taken
         self.cam_chain = None
@@ -183,6 +188,7 @@ class IbvsNode(Node):
         self.state = S.WAIT
         self.state_t = self.now()
         self.align_count = 0
+        self.resting = False                   # following: close enough to an object that lies still
         self.path, self.path_goal = [], None
         self.axis, self.axis_t = [], -1.0      # directions of the object on the table
         self.twist_down = self.twist_pose = None
@@ -388,6 +394,7 @@ class IbvsNode(Node):
         self.state = s
         self.state_t = self.now()
         self.align_count = 0
+        self.resting = False
 
     def ready(self) -> bool:
         return (self.cam_chain is not None and self.fx is not None
@@ -401,6 +408,11 @@ class IbvsNode(Node):
         """`a`, but not too close to the limits of the base."""
         lo, hi = self.limits.get("joint1", (-1.5, 1.5))
         return float(np.clip(a, lo + 0.1, hi - 0.1))
+
+    def moving(self) -> float:
+        """How much the object counts as moving, 0..1. One that is to be grasped lies still: what looks like its
+        speed is an error of the arm, and running after that makes the arm swing."""
+        return self.fuzzy.moving(self.track.speed) if self.follow else 0.0
 
     def height(self) -> float:
         """Height of the object's centre above the table."""
@@ -416,7 +428,7 @@ class IbvsNode(Node):
         depth_source sonar: Z = median of the last HC-SR04 readings (fallback: bbox size). It looks at
         the table at a slant beside the object and jumped 0.19 -> 1.1 m, which made APPROACH diverge."""
         # where it will be when the arm gets there
-        p = self.track.at(self.now() + self.g("look_ahead"), self.fuzzy.moving(self.track.speed))
+        p = self.track.at(self.now() + self.g("look_ahead"), self.moving())
         cam = self.cam_chain.fk(self.q)
         c = cam[:3, :3].T @ (np.array([p[0], p[1], self.height()]) - cam[:3, 3])
         z = max(float(c[2]), 0.02)
@@ -453,7 +465,7 @@ class IbvsNode(Node):
         shift = interaction_matrix(*s) @ jc @ self.qd_now * (e != 0.0) * metres     # what the arm's own speed does to e
         return self.gain_net(distance, self.track.speed, float(v_obj @ way), -float(shift @ way),
                              min(max(self.now() - self.track.t, 0.0), 0.6), self.track.jitter,
-                             abs(self.qd_now[0]) / self.g("max_joint_vel"))
+                             abs(self.qd_now[0]) / self.max_vel[0])
 
     def goal_view(self) -> np.ndarray:
         """Where the object should be in the image, and at which depth."""
@@ -534,7 +546,8 @@ class IbvsNode(Node):
             self.goal, self.goal_end = list(pose), now + dur
             self.send_trajectory(pose, dur)
             return False
-        if self.pose_err < self.g("pose_tol") and now > self.goal_end:
+        behind = float(np.max(np.abs(self.servos.goal - self.servos.pos)))     # a weak base arrives later than told
+        if self.pose_err < self.g("pose_tol") and now > self.goal_end and behind < self.g("pose_tol"):
             self.goal = None
             return True
         if now > self.goal_end + 2.0:
@@ -741,7 +754,7 @@ class IbvsNode(Node):
                 self.look = self.home[0]
             wide = min(0.3 * (1 + self.sweeps), self.g("sweep_amplitude"))
             goal = [self.base_angle(self.look + self.sweep_side * wide)] + self.home[1:]
-            if self.goto_pose(goal, self.g("sweep_speed") * hurry):
+            if self.goto_pose(goal, min(self.g("sweep_speed") * hurry, self.max_vel[0])):
                 self.sweep_side = -self.sweep_side
                 self.sweeps += 1
 
@@ -780,8 +793,7 @@ class IbvsNode(Node):
             # far away or running object -> fast, near and still -> calm
             e = (s - goal) * weights
             distance = float(np.linalg.norm([e[0] * s[2], e[1] * s[2], e[2]]))
-            v_table = np.append(self.track.velocity(self.now() + self.g("look_ahead"),
-                                                    self.fuzzy.moving(self.track.speed)), 0.0)
+            v_table = np.append(self.track.velocity(self.now() + self.g("look_ahead"), self.moving()), 0.0)
             v_obj = self.cam_chain.fk(self.q)[:3, :3].T @ v_table
             posture = None
             if st == S.FOLLOW:                     # stay near follow_pose, only the base turns freely
@@ -793,13 +805,15 @@ class IbvsNode(Node):
             self.show(s, goal)
             q, lo, hi = self.limit_arrays(self.ibvs_joints)
             qd, e = ibvs_joint_velocity(s, goal, jc, self.speed * self.gain, weights, self.g("damping"),
-                                        self.speed * self.g("max_joint_vel"), q, lo, hi,
+                                        self.speed * self.max_vel, q, lo, hi,
                                         self.g("limit_margin"), v_obj, posture)
-            self.drive(qd)
+            still = self.track.still_for(self.now())
+            # A base with friction creeps and jumps: sent on to the last millimetre, it never comes to rest
+            self.resting = st == S.FOLLOW and still > 0.7 and distance < (0.02 if self.resting else 0.01)
+            self.drive(np.zeros(len(qd)) if self.resting else qd)
             self.add_axis_sample()
 
-            centred = (abs(e[0]) < self.g("align_tol") and abs(e[1]) < self.g("align_tol")
-                       and self.track.still_for(self.now()) > self.g("still_time"))
+            centred = max(abs(e[0]), abs(e[1])) < self.g("align_tol") and still > self.g("still_time")
             if t_in % 1.0 < 1.0 / self.g("rate"):
                 self.get_logger().info(f"{st.name}: {distance * 100:.1f} cm to go, object moves "
                                        f"{self.track.speed * 100:.0f} cm/s -> gain {self.gain:.1f} (err x {e[0]:+.3f} "

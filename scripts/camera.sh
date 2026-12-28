@@ -1,28 +1,13 @@
 #!/bin/bash
 # Wrist USB camera -> /camera/image_raw, /camera/camera_info.
-# The /dev/videoN number can change; we look the wrist webcam up by its stable by-id name
-# and pass the real device (usb_cam cannot follow the by-id symlink itself).
 # Override:  VIDEO=/dev/video2 ./scripts/camera.sh
 # Format:    default MJPEG 30 Hz; old raw mode:  PIX=yuyv2rgb FPS=25 ./scripts/camera.sh
 source "$(dirname "$0")/_env.sh"
 # Only one instance (two nodes publishing the same topics look like ID jumps / crashes)
 exec 9>/tmp/arm_camera.lock
 flock -n 9 || { echo "!! camera is already running in another terminal: stop it (Ctrl+C) first"; exit 1; }
-BYID="${CAM_BYID:-/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._Webcam_Webcam-video-index0}"
-if [ -z "$VIDEO" ]; then
-  if [ -e "$BYID" ]; then
-    VIDEO="$(readlink -f "$BYID")"
-  else
-    echo "!! wrist camera not found at $BYID (unplugged?). Devices:"; v4l2-ctl --list-devices 2>/dev/null || ls /dev/video*
-    exit 1
-  fi
-fi
-echo "wrist camera: $VIDEO"
-# Keep the frame rate in dim light: stop auto-exposure from lowering the fps
-# (the control name differs between kernels; unknown ones are ignored).
+source "$(dirname "$0")/_video.sh"
 if command -v v4l2-ctl >/dev/null; then
-  v4l2-ctl -d "$VIDEO" -c exposure_dynamic_framerate=0 2>/dev/null
-  v4l2-ctl -d "$VIDEO" -c exposure_auto_priority=0 2>/dev/null
   # Still slow in the dark? fixed exposure, e.g.  EXPOSURE=150 ./scripts/camera.sh
   # (units of 100 us -> 150 = 15 ms; lower = darker but always full fps)
   if [ -n "$EXPOSURE" ]; then
