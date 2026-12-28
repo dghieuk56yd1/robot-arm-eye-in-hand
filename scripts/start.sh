@@ -20,7 +20,8 @@ wait_for() {  # wait_for <tên> <chuỗi trong log> <giây> <gợi ý khi lỗi>
   exit 1
 }
 stop_all() {
-  trap - EXIT INT TERM
+  trap - EXIT
+  trap '' INT TERM   # bấm Ctrl+C lần nữa cũng chờ tắt xong, không để sót chương trình chạy ngầm
   echo; echo "Đang tắt..."
   for ((k = ${#PIDS[@]} - 1; k >= 0; k--)); do kill -INT -- "-${PIDS[k]}" 2>/dev/null; done
   sleep 3

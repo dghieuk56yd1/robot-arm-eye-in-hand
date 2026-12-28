@@ -117,7 +117,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
 | Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), tăng giảm tốc `jog_acc` (nhỏ = êm hơn). Hệ số do mạng chọn (`gain_net`), tắt mạng thì theo bảng luật mờ `speed_rules` |
 | Tốc độ lúc di chuyển, đặt vật | `goto_max_vel` |
-| Sức thật của servo đế | số đầu của `servo_speed` và `servo_accel`: `./scripts/test_base.sh` tự đo và ghi vào. Tay không bao giờ chạy quá 90% số này |
+| Sức thật của servo đế | số đầu của `servo_speed` và `servo_accel`: `./scripts/test_base.sh` tự đo và ghi vào. Tay không bao giờ chạy quá 90% số này. Số nhỏ hơn 16 và 25 là đo sai, chương trình tự dùng 16 và 25 |
 
 **Thêm loại vật mới:**
 1. Thêm tên (theo tên lớp COCO, ví dụ `cup`) vào `target_classes` trong `ros2_ws/src/arm_vision/config/vision.yaml`.
@@ -171,6 +171,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `no ESP32 serial port found` | kiểm tra cáp USB. Ubuntu 22.04 đôi khi chiếm cổng CH340: `sudo apt remove brltty` rồi cắm lại |
 | `Permission denied` ở cổng USB | khởi động lại máy sau khi chạy `install.sh` |
 | `wrist camera not found` | cắm lại camera. Dùng camera khác: `VIDEO=/dev/video2 ./scripts/start.sh` |
+| `No data from the ESP32` | cáp USB của ESP32 lỏng hoặc bị rút ra: tắt `start.sh`, cắm lại cáp rồi chạy lại. Tự mất dù không ai chạm vào: chạy `./scripts/test_power.sh` để đo nguồn |
 | `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |

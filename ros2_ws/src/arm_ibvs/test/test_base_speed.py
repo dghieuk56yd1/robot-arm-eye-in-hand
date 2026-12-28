@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("cv2")
 pytest.importorskip("serial")
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools"))
-from test_base import CLOCK, ESP32, STEP, WAYS, fit, verdict  # noqa: E402
+from test_base import CLOCK, ESP32, STEP, WAYS, fit, settings, verdict  # noqa: E402
 
 PX = 3.4                                           # px the picture moves per deg
 
@@ -42,3 +42,9 @@ def test_verdict_names_the_cause():
     assert "ESP32" in verdict(22, 22, 0.5, 3.0)[0]
     assert any("ĐẾ YẾU" in line for line in verdict(22, 22, 0.5, 1.6))
     assert any("KẸT" in line for line in verdict(22, 22, 5.0, 1.6))
+
+
+def test_never_writes_an_impossible_speed():
+    assert settings(45, 90, 45) == [45, 90]
+    assert settings(40, 80, 30) == [30, 60]
+    assert settings(27, 25, 5.4) == [16, 25]           # the supply broke down while the other servos ran

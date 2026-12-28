@@ -59,6 +59,7 @@ class S(Enum):
 
 JOGGING = (S.ALIGN, S.APPROACH, S.FOLLOW)    # states that move the arm through MoveIt Servo
 SEEN = 0.25                                  # s: the arm sees the object if YOLO found it at most this long ago
+LEAST = np.array([[16.0], [25.0]])           # deg/s, deg/s^2: the weakest this base ever was. Less in ibvs.yaml is an error
 
 
 class IbvsNode(Node):
@@ -150,7 +151,11 @@ class IbvsNode(Node):
         self.ibvs_joints = [j for j in self.arm_joints if j not in g("locked_joints")]
         # A servo that cannot keep up is elsewhere than the program thinks: a still object then seems to run, and the
         # arm swings to and fro after its own movement. So never ask for more than the servo surely has
-        sure = 0.9 * np.array([g("servo_speed"), g("servo_accel")])
+        servo = np.array([g("servo_speed"), g("servo_accel")])
+        if (servo < LEAST).any():
+            self.get_logger().error(f"ibvs.yaml ghi đế chỉ quay {servo[0, 0]:.0f} độ/giây, tăng tốc {servo[1, 0]:.0f} độ/giây²: "
+                                    f"số đo sai, tạm dùng {LEAST[0, 0]:.0f} và {LEAST[1, 0]:.0f}. Chạy lại ./scripts/test_base.sh")
+        sure = 0.9 * np.maximum(servo, LEAST)
         used = [j in self.ibvs_joints for j in self.arm_joints]
         self.max_vel = np.minimum(g("max_joint_vel"), np.radians(sure[0]))[used]
         self.jog_acc = np.minimum(g("jog_acc"), np.radians(sure[1]))[used]
@@ -557,13 +562,16 @@ class IbvsNode(Node):
             self.goal, self.goal_end = list(pose), now + dur
             self.send_trajectory(pose, dur)
             return False
-        behind = float(np.max(np.abs(self.servos.goal - self.servos.pos)))     # a weak base arrives later than told
-        if self.pose_err < self.g("pose_tol") and now > self.goal_end and behind < self.g("pose_tol"):
+        if self.pose_err < self.g("pose_tol") and now > self.goal_end and self.behind() < self.g("pose_tol"):
             self.goal = None
             return True
         if now > self.goal_end + 2.0:
             self.goal = None                       # interrupted: send it again
         return False
+
+    def behind(self) -> float:
+        """rad that the slowest servo still has to go: a weak base arrives later than told"""
+        return float(np.max(np.abs(self.servos.goal - self.servos.pos)))
 
     def hold(self):
         """Stop a running trajectory softly."""
@@ -744,7 +752,8 @@ class IbvsNode(Node):
                                        f"target {'seen' if self.target_fresh() else 'not seen'}")
             # close enough and the object is already in view: start aligning; a joint that
             # cannot quite reach the pose (servo deadband, Servo halt) no longer blocks here
-            if self.target_fresh() and self.track.sure and (reached or self.pose_err < 0.15 or self.follow):
+            near = self.pose_err < 0.15 and self.behind() < 0.15
+            if self.target_fresh() and self.track.sure and (reached or near or self.follow):
                 self.hold()
                 self.set_state(S.FOLLOW if self.follow else S.ALIGN)
             elif reached or t_in > self.g("goto_timeout"):

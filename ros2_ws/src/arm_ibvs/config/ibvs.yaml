@@ -83,7 +83,7 @@ ibvs_node:
     # place, e.g. place_j1=1.3 drops that object on the other side (without it: J1 of place_pose).
     # No grip = the gripper stays open for that object until it has been measured.
     objects:
-      - "bottle height=0.02 size=0.08 grip=70"
+      - "bottle height=0.02 size=0.08 grip=30"
       - "orange height=0.02 size=0.04 grip=65"                       # 4 cm across
       - "sports ball height=0.0175 size=0.035 grip=70 min_z=0.017"   # 3.5 cm across; fingers lower: centre is only 17.5 mm up
     gripper_open: 0.0

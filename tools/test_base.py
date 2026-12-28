@@ -25,9 +25,11 @@ ESP32 = (45, 90)                       # deg/s and deg/s^2: the ESP32 lets the b
 POSE = [0.0, 0.0, 79.0, 0.0, 83.0]     # deg, about the search pose: the camera looks at the table, finger tips 14 cm up
 WAYS = (10, 25, 50, 50, 25, 10)        # deg, there and back
 SHARE = 0.2                            # below this part of its top speed the base counts as standing
-SHAKE = [0.0, 4.0, 4.0, 0.0, 6.0]      # deg: so far the other joints go to and fro to load the supply,
-LOAD_S = 1.0                           # s, while the base starts its longest way
+SHAKE = [0.0, 3.0, 3.0, 0.0, 3.0]      # deg: so far the other joints go to and fro to load the supply, about as
+LOAD_S = 1.0                           # hard as start.sh moves them, for 1 s while the base starts its longest way
 GOOD = 0.8                             # of what the ESP32 allows
+LEAST = (16, 25)                       # deg/s and deg/s^2: never write less into ibvs.yaml (LEAST in ibvs_node.py). With
+                                       # a number far too low the arm loses the object after every turn of the base
 CREEP, STUCK = 4.0, 3.0                # deg/s of the slow turns; deg of friction or play from which it disturbs
 STEP, CLOCK = 0.02, np.arange(0.0, 6.0, 0.02)      # s, the times at which the turns are compared
 
@@ -87,7 +89,7 @@ def turn(test, eye, angle, load=False):
     test.arm.q[0] = angle
     while time.time() - start < 12.0:
         now = time.time() - start
-        side = 0 if not load or now > LOAD_S else 1 if int(now / 0.25) % 2 else -1
+        side = np.sin(2 * np.pi * now / LOAD_S) if load and now < LOAD_S else 0.0
         test.arm.q[1:5] = [p + side * s for p, s in zip(POSE[1:], SHAKE[1:])]
         test.wait(0.05, told)
         t, v = eye.since(start)
@@ -192,6 +194,11 @@ def verdict(alone, loaded, stuck, esp32_s):
                   "Bước 3: cả hai đều tốt thì thay servo đế."]
 
 
+def settings(speed, accel, loaded):
+    """deg/s and deg/s^2 for ibvs.yaml: what the base still does while other servos run, too"""
+    return [max(x * loaded / speed, least) for x, least in zip((speed, accel), LEAST)]
+
+
 def save(speed, accel):
     """The base is the first number of servo_speed and servo_accel in ibvs.yaml"""
     text = SETTINGS.read_text()
@@ -250,9 +257,9 @@ def main(arm, eye):
     if esp32_slow(esp32_s):
         print("Chưa ghi gì vào ibvs.yaml: đây là tốc độ của ESP32, chưa phải của đế.")
     else:
-        accel *= loaded / speed
-        save(loaded, accel)
-        print(f"Đã ghi {loaded:.0f} và {accel:.0f} vào ibvs.yaml, start.sh dùng luôn.")
+        numbers = settings(speed, accel, loaded)
+        save(*numbers)
+        print("Đã ghi {:.0f} và {:.0f} vào ibvs.yaml, start.sh dùng luôn.".format(*numbers))
     LOG.parent.mkdir(exist_ok=True)
     rows = [(way, i, t, a, b / px) for way, turns in alone.items() for i, x in enumerate(turns)
             for t, a, b in zip(CLOCK, x[1], x[2])]
