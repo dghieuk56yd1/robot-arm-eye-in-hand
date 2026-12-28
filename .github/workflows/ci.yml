@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           apt-get install -y python3-pytest
-          source /opt/ros/humble/setup.bash
+          source ros2_ws/install/setup.bash
           export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
           cd ros2_ws/src
           (cd arm_ibvs && python3 -m pytest -q test)
