@@ -10,6 +10,7 @@ Service:
 import math
 import os
 import time
+from collections import deque
 
 import cv2
 import numpy as np
@@ -18,6 +19,7 @@ from cv_bridge import CvBridge
 from geometry_msgs.msg import PolygonStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from sensor_msgs.msg import CompressedImage, Image
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -29,6 +31,28 @@ from arm_vision.target_selector import ClassVote, TargetSelector, Track, inside_
 
 
 MAX_AXIS_TIME = 0.15   # s; a slower outline model (no GPU) is switched off
+CAMERA_DELAY = 0.025   # s from taking a picture to receiving it here, at best (measured 2026-12-28)
+
+
+class PictureClock:
+    """When a picture was really taken. usb_cam 0.8.1 loses the fraction of a second when it starts
+    (get_epoch_time_shift_us divides tv_usec by 1000), so all its time stamps are 0..1 s too old, another
+    amount at every start. The arm then looked up its pose at the wrong moment, took its own movement for
+    a running object and swung after it. The spacing of the stamps is right: only the shift is corrected,
+    from the pictures of the last seconds that came through fastest."""
+
+    def __init__(self, delay: float = CAMERA_DELAY, window: int = 100):
+        self.delay = delay
+        self.ages = deque(maxlen=window)       # s between stamp and arrival
+        self.last = None
+
+    def __call__(self, stamp: float, arrival: float) -> float:
+        """Time (s) the picture was taken, from its time stamp and its arrival (s)."""
+        if self.last is not None and not 0.0 <= stamp - self.last < 1.0:
+            self.ages.clear()                  # camera restarted: new shift
+        self.last = stamp
+        self.ages.append(arrival - stamp)
+        return min(stamp + min(self.ages) - self.delay, arrival)
 
 
 class YoloTrackerNode(Node):
@@ -84,6 +108,7 @@ class YoloTrackerNode(Node):
         self.draw_all = gp("draw_all")
 
         self.latest = None        # newest image; older ones are dropped (no queueing lag)
+        self.clock = PictureClock()
         self.n_frames = 0
         self.t_infer = 0.0
         self.t_last_log = self.get_clock().now().nanoseconds * 1e-9
@@ -180,6 +205,9 @@ class YoloTrackerNode(Node):
         target.axis = self.last_axis = long_axis(self.outline(frame, box))
 
     def on_image(self, msg):
+        taken = self.clock(Time.from_msg(msg.header.stamp).nanoseconds * 1e-9,
+                           self.get_clock().now().nanoseconds * 1e-9)
+        msg.header.stamp = Time(nanoseconds=int(taken * 1e9)).to_msg()
         self.latest = msg
 
     def process(self):
