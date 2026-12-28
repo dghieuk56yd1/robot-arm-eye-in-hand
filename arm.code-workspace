@@ -2,7 +2,7 @@
   // Mở file này trong VS Code: File > Open Workspace from File...
   // PlatformIO tự nhận thư mục "Firmware ESP32" là project (có platformio.ini).
   "folders": [
-    { "name": "Repo", "path": "." },
+    { "name": "robot-arm-eye-in-hand", "path": "." },
     { "name": "Firmware ESP32", "path": "firmware/esp32_arm_controller" }
   ],
   "settings": {
@@ -28,14 +28,14 @@
         "label": "Arm: test servo + HC-SR04 (arm_cli)",
         "type": "shell",
         "command": "python3 tools/arm_cli.py ${input:port}",
-        "options": { "cwd": "${workspaceFolder:Repo}" },
+        "options": { "cwd": "${workspaceFolder:robot-arm-eye-in-hand}" },
         "problemMatcher": []
       },
       {
         "label": "ROS 2: colcon build",
         "type": "shell",
         "command": "source /opt/ros/humble/setup.bash && colcon build --symlink-install",
-        "options": { "cwd": "${workspaceFolder:Repo}/ros2_ws", "shell": { "executable": "/bin/bash" } },
+        "options": { "cwd": "${workspaceFolder:robot-arm-eye-in-hand}/ros2_ws", "shell": { "executable": "/bin/bash" } },
         "problemMatcher": ["$gcc"]
       }
     ]
