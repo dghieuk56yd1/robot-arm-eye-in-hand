@@ -25,6 +25,7 @@ ADVICE = {
     "move": "Chạy êm hơn: SPEED=0.6 ./scripts/start.sh",
 }
 SEEING = "YOLO nhận chập chờn: thêm đèn, quay video đúng cảnh đó rồi train lại (README mục 4)."
+TOO_FAST = "Vật hay chạy ra khỏi hình: đưa chậm hơn, dưới khoảng 15 cm/giây thì tay theo kịp."
 
 
 class JerkLog:
@@ -35,10 +36,17 @@ class JerkLog:
         self.count = Counter()                     # how often each cause came up, with or without a jerk
         self.keys = []                             # (time, cause) of every jerk
         self.looking = self.seen = 0.0             # s that the arm watched for an object, s that it saw it
+        self.ran_off = self.missed = 0             # why a followed object got lost: left the picture, YOLO missed it
 
     def event(self, t: float, cause: str):
         self.events.append((t, cause))
         self.count[cause] += 1
+
+    def lost(self, t: float, ran_off=None):
+        """The object is gone. `ran_off`: it left the picture, None: does not matter (not following)."""
+        self.event(t, "lost")
+        if ran_off is not None:
+            self.ran_off, self.missed = self.ran_off + ran_off, self.missed + (not ran_off)
 
     def step(self, t: float, q, object_speed: float = 0.0, seen=None):
         """Every control step. `q`: joint positions, `seen`: None while the arm does not look for an object."""
@@ -78,9 +86,12 @@ class JerkLog:
     def summary(self) -> str:
         n = Counter(c for _, c in self.keys).most_common()
         jerks = " + ".join(f"{k} {CAUSES[c]}" for c, k in n) if n else "không bấm Enter lần nào"
+        why = f" ({self.ran_off} lần chạy ra khỏi hình, {self.missed} lần YOLO không nhận ra)"
         out = (f"KẾT LUẬN: {len(self.keys)} lần giật = {jerks} | chạy {self.last - self.start:.0f} giây, thấy vật "
-               f"{100 * self.seen / max(self.looking, 1e-6):.0f}%, mất vật {self.count['lost']} lần, khung nhảy "
+               f"{100 * self.seen / max(self.looking, 1e-6):.0f}%, mất vật {self.count['lost']} lần{why if self.ran_off + self.missed else ''}, khung nhảy "
                f"{self.count['place'] + self.count['name']} lần, máy khựng {self.count['pc']} lần")
         if n:
             out = f"Nên làm: {ADVICE.get(n[0][0], SEEING)}\n{out}"
+        elif self.ran_off + self.missed > 2:
+            out = f"Nên làm: {TOO_FAST if self.ran_off > self.missed else SEEING}\n{out}"
         return out

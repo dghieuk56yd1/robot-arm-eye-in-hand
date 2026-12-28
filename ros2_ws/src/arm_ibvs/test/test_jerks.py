@@ -45,3 +45,18 @@ def test_summary_is_one_line_with_the_numbers():
     log = JerkLog(0.0)
     drive(log, 0.0, 2.0, lambda t: 0.0)
     assert log.summary().startswith("KẾT LUẬN: 0 lần giật") and "\n" not in log.summary()
+
+
+def test_report_tells_why_a_followed_object_got_lost():
+    log = JerkLog(0.0)
+    for ran_off in (True, True, False):
+        log.lost(3.0, ran_off)
+    text = log.summary()
+    assert "mất vật 3 lần (2 lần chạy ra khỏi hình, 1 lần YOLO không nhận ra)" in text and "chậm hơn" in text
+    log.lost(4.0, False)
+    log.lost(5.0, False)
+    assert "train lại" in log.summary()            # YOLO is the weak point now
+    log = JerkLog(0.0)
+    for _ in range(4):
+        log.lost(3.0)                              # not following: the gripper hides the object, that is normal
+    assert "mất vật 4 lần, khung" in log.summary() and "Nên làm" not in log.summary()

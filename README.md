@@ -95,10 +95,10 @@ Khoảng cách tới vật được tính từ **kích thước thật** của n
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
-**Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V).
+**Thấy tay giật (phím 1, 2, 5):** bấm **Enter** ngay lúc đó. Bấm Ctrl+C để dừng thì hiện dòng **KẾT LUẬN**: giật do mất vật, khung nhảy, vật đi quá nhanh, máy tính bị khựng, hay lệnh vẫn êm (tức là do servo, dây hoặc nguồn 5 V). Phím 5 còn cho biết vật **chạy ra khỏi hình** (đưa chậm hơn, dưới khoảng 15 cm/giây: servo đế chỉ quay tối đa 45°/giây) hay **YOLO không nhận ra** (thêm đèn, train thêm).
 
 **Độ trễ:** mỗi hình mang theo timestamp lúc camera chụp, nên độ trễ được tính riêng cho từng hình.
-- Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms.
+- Dừng phím 1, 2 hoặc 5 bằng Ctrl+C thì hiện dòng **Độ trễ theo timestamp**: từ lúc chụp tới lúc YOLO xong, tới lúc ra lệnh, và mạng đang đoán trước bao nhiêu ms. Chỉ tính lúc đang thấy vật.
 - Phím 5 ghi từng hình vào `logs/track_*.csv`: timestamp, vị trí vật (m), độ trễ (giây), còn cách đích (m), hệ số đang dùng. Mở được bằng Excel để vẽ biểu đồ.
 - Xem trực tiếp lúc đang chạy: mở cửa sổ khác, chạy `./scripts/check.sh`.
 - Driver camera (`usb_cam` 0.8.1) có lỗi: timestamp nó ghi chậm 0–1 giây, mỗi lần bật lệch một kiểu. `picture_clock.py` tự sửa lại, nên chỉ đo độ trễ ở `/vision/target`, đừng đo ở `/camera/image_raw`.

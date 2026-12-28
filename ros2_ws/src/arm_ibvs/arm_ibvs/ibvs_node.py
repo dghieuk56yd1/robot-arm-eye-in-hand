@@ -58,6 +58,7 @@ class S(Enum):
 
 
 JOGGING = (S.ALIGN, S.APPROACH, S.FOLLOW)    # states that move the arm through MoveIt Servo
+SEEN = 0.25                                  # s: the arm sees the object if YOLO found it at most this long ago
 
 
 class IbvsNode(Node):
@@ -361,6 +362,12 @@ class IbvsNode(Node):
         if not cut:
             self.held += 0.2 * (depth - self.held)
         return centre[0], centre[1], self.held
+
+    def ran_off(self) -> bool:
+        """The object is lost: did it leave the picture (seen last near its edge and running), or did YOLO miss it?"""
+        box = self.target.bbox
+        x, y, w, h = box.center.position.x, box.center.position.y, box.size_x / 2, box.size_y / 2
+        return self.track.speed > 0.08 and min(x - w, y - h, self.width - x - w, self.height_px - y - h) < 50
 
     def pose_at(self, t: float) -> dict:
         """Real joint positions at time `t`, between the two nearest /joint_states."""
@@ -672,9 +679,12 @@ class IbvsNode(Node):
         looking = self.state in JOGGING or self.state in (S.SEARCH_GOTO, S.SEARCH_SWEEP)
         if self.servos.t is not None:
             self.jerks.step(now, self.servos.pos, self.track.speed,
-                            now - self.target_t < 0.25 if looking and self.target is not None else None)
+                            now - self.target_t < SEEN if looking and self.target is not None else None)
         if looking and fresh != self.was_fresh and self.target is not None:
-            self.jerks.event(now, "found" if fresh else "lost")
+            if fresh:
+                self.jerks.event(now, "found")
+            else:
+                self.jerks.lost(now, self.ran_off() if self.follow else None)
         self.was_fresh = fresh
         if self.keyboard and select.select([0], [], [], 0.0)[0]:
             typed = os.read(0, 1024)
@@ -764,7 +774,8 @@ class IbvsNode(Node):
                     self.set_state(S.SEARCH_GOTO)
                 return
             s = self.view()
-            self.delay.told.append(self.now() - self.track.t)
+            if self.now() - self.target_t < SEEN:  # else it is not the delay, but how long YOLO misses the object
+                self.delay.told.append(self.now() - self.track.t)
             weights = (1.0, 1.0, 1.0) if st == S.APPROACH else (1.0, 1.0, 0.0)
             # far away or running object -> fast, near and still -> calm
             e = (s - goal) * weights

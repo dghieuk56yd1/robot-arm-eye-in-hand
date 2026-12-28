@@ -99,6 +99,6 @@ class Delay:
         if len(self.told) < 20:
             return ""
         seen, told = 1000 * np.array(self.seen), 1000 * np.array(self.told)
-        return (f"Độ trễ theo timestamp: từ lúc chụp hình tới lúc YOLO xong {seen.mean():.0f} ms (lâu nhất "
+        return (f"Độ trễ theo timestamp (lúc đang thấy vật): từ lúc chụp hình tới lúc YOLO xong {seen.mean():.0f} ms (lâu nhất "
                 f"{seen.max():.0f} ms), tới lúc ra lệnh {told.mean():.0f} ms, nên đoán trước "
                 f"{told.mean() + 1000 * look_ahead:.0f} ms")

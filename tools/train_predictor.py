@@ -172,8 +172,11 @@ def real_tracks():
     for name in sorted(glob.glob(str(REPO / "logs/track_*.csv"))):
         if os.path.getsize(name) < 1000:             # a few seconds at most
             continue
-        a = np.genfromtxt(name, delimiter=",", usecols=(0, 1, 2), invalid_raise=False)
+        a = np.genfromtxt(name, delimiter=",", usecols=(0, 1, 2, 3), invalid_raise=False)
         a = a[np.isfinite(a).all(axis=1)]            # the last line may be cut off
+        if len(a) and np.median(a[:, 3]) > 0.2:      # time stamps of the camera not corrected yet: wrong places as well
+            print(f"  bỏ qua {os.path.basename(name)}: timestamp camera bị sai")
+            continue
         for part in np.split(a, np.where(np.diff(a[:, 0]) > 0.3)[0] + 1):
             if len(part) < 20:
                 continue
