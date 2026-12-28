@@ -44,7 +44,7 @@ Cắm thêm USB camera cổ tay vào laptop.
 
 ## 3. Chạy
 
-**Chỉ khi thay ESP32 mới, calibrate lại servo hoặc `test_servo.sh` báo firmware cũ:** nạp firmware. Robot giao kèm đã nạp sẵn.
+**Chỉ khi thay ESP32 mới, calibrate lại servo hoặc `test_servo.sh`, `test_base.sh` báo firmware cũ:** nạp firmware. Robot giao kèm đã nạp sẵn.
 ```bash
 ./scripts/flash.sh
 ```
@@ -91,7 +91,7 @@ Phím 5 để xem riêng phần bám:
 2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
 3. Mất vật quá 1,5 giây thì tay về tư thế tìm, nhìn về phía vật vừa đi, rồi đế quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
 
-Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Bám kịp vật nhanh tới đâu là do servo đế: đế khỏe (45°/giây) theo được khoảng 15 cm/giây, đế của tay này đo ngày 28/12/2026 chỉ quay khoảng 18°/giây nên theo được khoảng 7 cm/giây. Đo lại đế bằng `./scripts/test_base.sh`. Nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
+Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Bám kịp vật nhanh tới đâu là do đế: quay được 45°/giây thì theo được khoảng 15 cm/giây, chỉ quay được 18°/giây thì khoảng 7 cm/giây. Đo đế bằng `./scripts/test_base.sh`. Nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
 
 **Tắt:** chọn 4, sau đó tắt nguồn 5 V rồi rút USB.
 
@@ -175,7 +175,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
-| Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo đế yếu, bị kẹt hay sụt áp và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
+| Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (firmware ESP32 cũ, sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo đế yếu, bị kẹt hay sụt áp và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, siết horn, tắt `start.sh` rồi chạy `./scripts/test_power.sh` để đo nguồn lúc 1, 3 và 5 servo cùng chạy (hàng V–G phải ≥ 4,8 V, cần đồng hồ đo); vẫn bị thì thay servo đế |

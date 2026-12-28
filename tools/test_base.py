@@ -165,12 +165,17 @@ def table(turns, px):
         print(f"  {name:14s}" + "".join(f"{x:{form}}" for x in row))
 
 
+def esp32_slow(esp32_s):
+    """Did the ESP32 itself take too long for the longest way?"""
+    return esp32_s > 1.3 * (max(WAYS) / ESP32[0] + ESP32[0] / ESP32[1])
+
+
 def verdict(alone, loaded, stuck, esp32_s):
     """deg/s of the base alone and while other servos run, too, its friction or play (deg) and how long the ESP32 took
     for the longest way (s). -> lines to print"""
-    way = max(WAYS)
-    if esp32_s > 1.3 * (way / ESP32[0] + ESP32[0] / ESP32[1]):
-        return [f"ESP32 ra lệnh quá chậm ({esp32_s:.1f} giây cho {way} độ): nạp lại firmware rồi chạy lại bài này."]
+    if esp32_slow(esp32_s):
+        return [f"ESP32 ra lệnh quá chậm ({esp32_s:.1f} giây cho {max(WAYS)} độ), không phải do đế: nạp lại firmware rồi "
+                "chạy lại bài này."]
     if loaded < 0.75 * alone:
         return ["SỤT ÁP: các servo khác cùng chạy thì đế chậm hẳn, tức là nguồn 5 V hoặc dây nguồn yếu.",
                 "Chạy ./scripts/test_power.sh để đo, thêm dây to 1-1.5 mm2 cho cả V và G, nguồn cần từ 10 A."]
@@ -201,6 +206,10 @@ def main(arm, eye):
     version = arm.ask_version()        # and waits until the first state has arrived
     if arm.state is None:
         raise SystemExit("!! ESP32 không trả lời: cắm lại cáp USB rồi chạy lại.")
+    newest = int(re.search(r"VERSION = (\d+)", FIRMWARE.read_text()).group(1))
+    if version is not None and version < newest:
+        raise SystemExit(f"!! ESP32 đang chạy firmware cũ (bản {version}, mới nhất là {newest}). Nạp firmware trước "
+                         "(./scripts/flash.sh hoặc nút Upload của PlatformIO) rồi chạy lại.")
     if not eye.speeds:
         raise SystemExit("!! Không có hình từ camera: tắt start.sh, cắm lại camera rồi chạy lại.")
     print("""
@@ -230,7 +239,6 @@ def main(arm, eye):
     later = np.median([t[0] for t in others]) - np.median([t[0] for t in long])
     loaded = speed * float(np.clip(1 - later / LOAD_S, 0.2, 1.0))
     esp32_s = float(np.median([CLOCK[np.argmax(t[1] > 0.98 * t[1].max())] for t in long]))
-    newest = int(re.search(r"VERSION = (\d+)", FIRMWARE.read_text()).group(1))
     print(f"Firmware trên ESP32: bản {'?' if version is None else version} (mới nhất là {newest}). Quay {max(WAYS)} độ, góc tại từng thời điểm:")
     table(long, px)
     print(f"Đế quay nhanh nhất {speed:.0f} độ/giây, tăng tốc {accel:.0f} độ/giây² (ESP32 cho phép {ESP32[0]} và "
@@ -239,9 +247,12 @@ def main(arm, eye):
     print("KẾT LUẬN")
     for line in verdict(speed, loaded, stuck, esp32_s):
         print("- " + line)
-    accel *= loaded / speed
-    save(loaded, accel)
-    print(f"Đã ghi {loaded:.0f} và {accel:.0f} vào ibvs.yaml, start.sh dùng luôn.")
+    if esp32_slow(esp32_s):
+        print("Chưa ghi gì vào ibvs.yaml: đây là tốc độ của ESP32, chưa phải của đế.")
+    else:
+        accel *= loaded / speed
+        save(loaded, accel)
+        print(f"Đã ghi {loaded:.0f} và {accel:.0f} vào ibvs.yaml, start.sh dùng luôn.")
     LOG.parent.mkdir(exist_ok=True)
     rows = [(way, i, t, a, b / px) for way, turns in alone.items() for i, x in enumerate(turns)
             for t, a, b in zip(CLOCK, x[1], x[2])]

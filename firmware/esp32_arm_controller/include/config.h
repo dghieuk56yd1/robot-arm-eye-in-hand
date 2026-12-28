@@ -5,7 +5,7 @@
 constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr uint32_t CMD_TIMEOUT_MS = 500;   // watchdog: no J for this long -> freeze at current position
 
-// ---------------- Servo PWM (ESP32 LEDC, no PCA9685) ----------------
+// ---------------- Servo pulses (straight from the ESP32, no PCA9685) ----------------
 // Signal wires go straight to ESP32 GPIOs. Servo V+ comes from the 5 V supply,
 // NOT from the ESP32 3V3/USB rail; all grounds common.
 constexpr int SERVO_FREQ_HZ = 50;

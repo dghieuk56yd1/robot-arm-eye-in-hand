@@ -1,4 +1,4 @@
-// ESP32 arm controller: servos on ESP32 GPIO PWM (LEDC via ESP32Servo) + HC-SR04, ASCII serial protocol.
+// ESP32 arm controller: servo pulses straight from the ESP32 (MCPWM) + HC-SR04, ASCII serial protocol.
 //
 // PC -> ESP32:  "J,<q1>,<q2>,<q3>,<q4>,<q5>,<q6>\n"   joint targets in rad
 //               "P\n"                                  ping
@@ -15,15 +15,16 @@
 // Boot pose: the last pose is kept in flash (NVS). Opening the serial port resets the ESP32;
 // without this, every reset made the servos jump to the zero pose at full speed.
 #include <Arduino.h>
-#include <ESP32Servo.h>
 #include <Preferences.h>
+#include <driver/mcpwm_prelude.h>
 #include <esp_system.h>
 #include "config.h"
 #include "motion.h"
 
-constexpr int VERSION = 3;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
+constexpr int VERSION = 4;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
 
-static Servo servos[NUM_JOINTS];
+static mcpwm_cmpr_handle_t pulse_len[NUM_JOINTS];
+static mcpwm_gen_handle_t pulse_out[NUM_JOINTS];
 static Preferences prefs;
 static float saved_deg[NUM_JOINTS];
 
@@ -62,24 +63,55 @@ static float servo_deg_to_rad(int i, float deg) {
   return (deg - c.zero_deg) / c.dir * PI / 180.0f;
 }
 
+// Off: a pulse that has begun still gets its full length, then the servo is limp.
+static void set_pulses(int i, bool on) {
+  ESP_ERROR_CHECK(mcpwm_generator_set_action_on_timer_event(
+      pulse_out[i], MCPWM_GEN_TIMER_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, MCPWM_TIMER_EVENT_EMPTY,
+                                                 on ? MCPWM_GEN_ACTION_HIGH : MCPWM_GEN_ACTION_LOW)));
+}
+
+// One timer for all servos, 1 tick = 1 us, a pulse every STEP_US. A new length counts from the next pulse on.
+// Not the LEDC unit that the usual servo library takes: there the newer ESP32 cores wait until the last change
+// is done, which takes two pulses. Every second step was lost and the arm moved at half its speed.
+static void pulses_begin() {
+  mcpwm_timer_config_t timer_cfg = {};
+  timer_cfg.clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT;
+  timer_cfg.resolution_hz = 1000000;
+  timer_cfg.period_ticks = STEP_US;
+  timer_cfg.count_mode = MCPWM_TIMER_COUNT_MODE_UP;
+  mcpwm_timer_handle_t timer = nullptr;
+  ESP_ERROR_CHECK(mcpwm_new_timer(&timer_cfg, &timer));
+
+  mcpwm_oper_handle_t oper = nullptr;
+  for (int i = 0; i < NUM_JOINTS; ++i) {
+    if (i % 2 == 0) {  // one operator makes the pulses of two servos
+      mcpwm_operator_config_t oper_cfg = {};
+      ESP_ERROR_CHECK(mcpwm_new_operator(&oper_cfg, &oper));
+      ESP_ERROR_CHECK(mcpwm_operator_connect_timer(oper, timer));
+    }
+    mcpwm_comparator_config_t cmpr_cfg = {};
+    cmpr_cfg.flags.update_cmp_on_tez = true;
+    ESP_ERROR_CHECK(mcpwm_new_comparator(oper, &cmpr_cfg, &pulse_len[i]));
+    mcpwm_generator_config_t gen_cfg = {};
+    gen_cfg.gen_gpio_num = SERVOS[i].pin;
+    ESP_ERROR_CHECK(mcpwm_new_generator(oper, &gen_cfg, &pulse_out[i]));
+    set_pulses(i, false);
+    ESP_ERROR_CHECK(mcpwm_generator_set_action_on_compare_event(
+        pulse_out[i], MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, pulse_len[i], MCPWM_GEN_ACTION_LOW)));
+  }
+  ESP_ERROR_CHECK(mcpwm_timer_enable(timer));
+  ESP_ERROR_CHECK(mcpwm_timer_start_stop(timer, MCPWM_TIMER_START_NO_STOP));
+  next_step_us = micros() + STEP_US / 2;  // the pulses start now: step halfway between two of them
+}
+
 static void attach_all() {
   if (attached) return;
-  for (int i = 0; i < NUM_JOINTS; ++i) {
-    servos[i].setPeriodHertz(SERVO_FREQ_HZ);
-    servos[i].attach(SERVOS[i].pin, SERVOS[i].min_us, SERVOS[i].max_us);
-  }
-  // The library starts with 10 bit pulses: steps of 19.5 us = 2 deg, the arm moved like on stairs and shook.
-  // 16 bit: 0.03 deg. Only works after attach(), and for all servos before the first pulse (shared timers).
-  for (int i = 0; i < NUM_JOINTS; ++i) servos[i].setTimerWidth(16);
-  next_step_us = micros() + STEP_US / 2;  // the pulses start now: step halfway between two of them
+  for (int i = 0; i < NUM_JOINTS; ++i) set_pulses(i, true);
   attached = true;
 }
 
 static void detach_all() {
-  for (int i = 0; i < NUM_JOINTS; ++i) {
-    servos[i].release();  // pulse length 0, so that attach_all() starts without a wrong pulse
-    servos[i].detach();
-  }
+  for (int i = 0; i < NUM_JOINTS; ++i) set_pulses(i, false);
   attached = false;
 }
 
@@ -91,7 +123,7 @@ static void write_servo(int i, float deg) {
   const ServoCal &c = SERVOS[i];
   // The arm was calibrated with 10 bit pulses, which were rounded down by 10 us on average.
   const float us = c.min_us + (c.max_us - c.min_us) * deg / 180.0f - 10.0f;
-  servos[i].writeMicroseconds((int)us);
+  ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(pulse_len[i], (uint32_t)clampf(us, c.min_us, c.max_us)));
 }
 
 // ---------------- HC-SR04 (pulseIn, same as the classic test sketch) ----------------
@@ -218,17 +250,21 @@ static void serial_update() {
 
 // ---------------- motion (rate limited) ----------------
 // One step per servo pulse (20 ms), at even times. With the echo wait in between, the steps were up to
-// 50 % too long or too short, and the arm shook while it moved. -> true right after a step
+// 50 % too long or too short, and the arm shook while it moved. A step that was missed is made up for, or the
+// arm would be slower than the PC thinks; only one, so that it does not jump after a long stall.
+// -> true right after a step
 static bool servo_update() {
   const uint32_t now = micros();
-  if ((int32_t)(now - next_step_us) < 0) return false;
-  while ((int32_t)(now - next_step_us) >= 0) next_step_us += STEP_US;
+  int steps = 0;
+  for (; (int32_t)(now - next_step_us) >= 0; next_step_us += STEP_US) ++steps;
+  if (steps == 0) return false;
 
   if (!attached) return true;
   for (int i = 0; i < NUM_JOINTS; ++i) {
     const float vmax = i == 0 ? min(SERVOS[i].max_speed_dps, BASE_MAX_DPS) : SERVOS[i].max_speed_dps;
     const float acc = i == 0 ? BASE_ACC_DPS2 : JOINT_ACC_DPS2;
-    for (int k = 0; k < 2; ++k) smooth_step(target_deg[i], vmax, acc, STEP_US / 2e6f, current_deg[i], vel_dps[i]);
+    for (int k = 0; k < 2 * min(steps, 2); ++k)
+      smooth_step(target_deg[i], vmax, acc, STEP_US / 2e6f, current_deg[i], vel_dps[i]);
     write_servo(i, current_deg[i]);
   }
   rtc_store();
@@ -247,11 +283,6 @@ static void state_update() {
 
 void setup() {
   Serial.begin(SERIAL_BAUD);
-  // ESP32Servo uses the LEDC timers; reserve all 4 so each servo gets a channel.
-  ESP32PWM::allocateTimer(0);
-  ESP32PWM::allocateTimer(1);
-  ESP32PWM::allocateTimer(2);
-  ESP32PWM::allocateTimer(3);
 
   // start from the pose saved before the reset (the servos did not move), else the zero pose
   prefs.begin("arm", false);
@@ -267,11 +298,13 @@ void setup() {
     float d = (have && !isnan(boot[i])) ? clampf(boot[i], SERVOS[i].min_deg, SERVOS[i].max_deg) : zero;
     target_deg[i] = current_deg[i] = saved_deg[i] = d;
   }
-  attach_all();
+  pulses_begin();
   for (int i = 0; i < NUM_JOINTS; ++i) {
     write_servo(i, current_deg[i]);
+    set_pulses(i, true);
     delay(150);  // stagger start-up to limit inrush current on the 5 V rail
   }
+  attached = true;
 
   pinMode(US_TRIG_PIN, OUTPUT);
   pinMode(US_ECHO_PIN, INPUT);
