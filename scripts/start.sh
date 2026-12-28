@@ -1,8 +1,12 @@
 #!/bin/bash
 # Chạy toàn bộ hệ thống trong một cửa sổ:   ./scripts/start.sh
+# ESP32 cắm cáp USB thì chạy bằng dây, không cắm thì chạy bằng WiFi. Có cắm mà vẫn muốn WiFi: WIFI=1 ./scripts/start.sh
 # Log của từng phần nằm trong thư mục logs/.
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 mkdir -p logs
+source scripts/_port.sh   # PORT = cổng USB hoặc địa chỉ WiFi của ESP32
+export PORT
+case "$PORT" in /*) LINK="cáp USB" ;; *) LINK="WiFi" ;; esac
 PIDS=()
 run() {  # run <tên> <lệnh...> : chạy nền, ghi log
   local name=$1; shift
@@ -26,6 +30,7 @@ stop_all() {
   for ((k = ${#PIDS[@]} - 1; k >= 0; k--)); do kill -INT -- "-${PIDS[k]}" 2>/dev/null; done
   sleep 3
   for p in "${PIDS[@]}"; do kill -KILL -- "-$p" 2>/dev/null; done
+  leave_wifi
   echo "Đã tắt. Tay giữ nguyên tư thế: đỡ tay trước khi rút nguồn."
 }
 trap stop_all EXIT
@@ -33,10 +38,10 @@ trap 'exit 130' INT TERM
 
 echo "Đỡ tay robot khi khởi động. Đang bật:"
 run robot ./scripts/robot_real.sh
-wait_for robot "activated.*gripper_controller" 40 "kiểm tra cáp USB và nguồn ESP32"
-# lỗi của ESP32 (sụt nguồn, lỏng USB) hiện ngay ở cửa sổ này, vì lúc đó tay giật lung tung
+wait_for robot "activated.*gripper_controller" 40 "kiểm tra nguồn và cáp USB (hoặc WiFi) của ESP32"
+# lỗi của ESP32 (sụt nguồn, lỏng USB, rớt WiFi) hiện ngay ở cửa sổ này, vì lúc đó tay giật lung tung
 setsid bash -c 'tail -n 0 -F logs/robot.log 2>/dev/null |
-  grep --line-buffered -oE "ESP32 rebooted.*|No data from the ESP32.*|Serial read failed.*" |
+  grep --line-buffered -oE "ESP32 rebooted.*|No data from the ESP32.*|The ESP32 is back.*|Weak or busy WiFi.*|Serial read failed.*" |
   while read -r l; do echo "!! $l"; done' &
 PIDS+=($!)
 run moveit ./scripts/moveit.sh
@@ -62,7 +67,7 @@ home() {
 }
 while true; do
   echo
-  echo "=== Robot sẵn sàng ==="
+  echo "=== Robot sẵn sàng (ESP32 nối bằng $LINK) ==="
   echo "  1  Gắp vật (Ctrl+C để dừng)"
   echo "  2  Chạy thử, kẹp không đóng (Ctrl+C để dừng)"
   echo "  3  Về tư thế home"

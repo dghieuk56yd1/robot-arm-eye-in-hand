@@ -5,6 +5,13 @@
 constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr uint32_t CMD_TIMEOUT_MS = 500;   // watchdog: no J for this long -> freeze at current position
 
+// ---------------- WiFi link to PC, for use without the USB cable ----------------
+// The ESP32 opens a network of its own, no router needed. scripts/_port.sh reads name and password from here.
+constexpr char WIFI_NAME[] = "robot-arm";
+constexpr char WIFI_PASSWORD[] = "robot-arm-2026";  // 8 characters or more; flash again after a change
+constexpr int WIFI_CHANNEL = 6;                     // 1, 6 or 11: take the one with the fewest other networks
+constexpr uint16_t WIFI_PORT = 4210;                // UDP
+
 // ---------------- Servo pulses (straight from the ESP32, no PCA9685) ----------------
 // Signal wires go straight to ESP32 GPIOs. Servo V+ comes from the 5 V supply,
 // NOT from the ESP32 3V3/USB rail; all grounds common.

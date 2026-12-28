@@ -1,5 +1,6 @@
 #!/bin/bash
 # Nạp firmware cho ESP32 (tắt start.sh trước).   ./scripts/flash.sh
+NEED_USB=1 WIFI=
 source "$(dirname "$0")/_port.sh"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PIO=(python3 -m platformio)

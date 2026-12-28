@@ -7,9 +7,15 @@ if [ -f "$REPO/ros2_ws/install/setup.bash" ]; then source "$REPO/ros2_ws/install
 if [ -z "$RMW_IMPLEMENTATION" ] && [ -f /opt/ros/humble/lib/librmw_cyclonedds_cpp.so ]; then
   export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 fi
-# (no ROS_LOCALHOST_ONLY: with CycloneDDS on Humble it breaks discovery unless loopback multicast is on)
 # Every laptop gets its own ROS network number (10-99): two laptops on the same WiFi with the same number
-# see each other's robot and both arms go wild. Set ROS_DOMAIN_ID yourself to connect laptops on purpose.
+# see each other's robot and both arms go wild.
 if [ -z "$ROS_DOMAIN_ID" ] && [ -r /etc/machine-id ]; then
   export ROS_DOMAIN_ID=$((16#$(head -c 4 /etc/machine-id) % 90 + 10))
 fi
+# The programs talk to each other inside this laptop only. Over the network card all of them went silent whenever
+# the WiFi dropped, and the pictures would fill the ESP32's WiFi. (ROS_LOCALHOST_ONLY=1 instead breaks discovery with
+# CycloneDDS on Humble.) To connect laptops on purpose: the same ROS_DOMAIN_ID and an empty CYCLONEDDS_URI= on both.
+export CYCLONEDDS_URI="${CYCLONEDDS_URI-<CycloneDDS><Domain>
+  <General><Interfaces><NetworkInterface name=\"lo\"/></Interfaces><AllowMulticast>false</AllowMulticast></General>
+  <Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>50</MaxAutoParticipantIndex>
+    <Peers><Peer address=\"localhost\"/></Peers></Discovery></Domain></CycloneDDS>}"

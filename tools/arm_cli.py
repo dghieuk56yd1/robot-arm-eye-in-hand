@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Interactive serial test for the ESP32 arm firmware (no ROS needed).
+"""Interactive test for the ESP32 arm firmware over USB or WiFi (no ROS needed).
 
   pip install pyserial
   python3 tools/arm_cli.py /dev/ttyUSB0        # Windows: COM5
+  python3 tools/arm_cli.py 192.168.4.1         # over WiFi, the laptop has joined "robot-arm"
 
 Commands (angles in DEGREES relative to the zero pose, joint index 1..6, 6 = gripper):
   zero            all joints -> 0 (servo 90 deg by default config)
@@ -33,6 +34,8 @@ import time
 from pathlib import Path
 
 import serial
+
+from wifi_link import WifiLink
 
 N = 6
 NAMES = ["J1 base", "J2 shoulder", "J3 elbow", "J4 wrist roll", "J5 wrist pitch", "gripper"]
@@ -82,9 +85,12 @@ class Config:
 
 class Arm:
     def __init__(self, port):
-        self.ser = serial.Serial(port, 115200, timeout=0.1)
-        time.sleep(2.0)  # ESP32 resets on open
-        self.ser.reset_input_buffer()
+        if port.count(".") == 3:
+            self.ser = WifiLink(port)
+        else:
+            self.ser = serial.Serial(port, 115200, timeout=0.1)
+            time.sleep(2.0)  # ESP32 resets on open
+            self.ser.reset_input_buffer()
         self.q = [0.0] * N
         self.state = None
         self.range = None
@@ -92,7 +98,6 @@ class Arm:
         self.running = True
         self.lock = threading.Lock()
         self.active = False  # keep-alive only after the first command
-        self.enabled = False  # firmware may still be in HOLD (sent by ros2_control on shutdown)
         threading.Thread(target=self._rx, daemon=True).start()
         threading.Thread(target=self._keepalive, daemon=True).start()
 
@@ -123,25 +128,24 @@ class Arm:
     def send(self):
         cmd = "J," + ",".join(f"{math.radians(d):.4f}" for d in self.q) + "\n"
         with self.lock:
-            if not self.enabled:
-                # leave HOLD / re-attach servos; without this, J lines are ignored after
-                # robot_real.sh was stopped (it sends H) or after "relax"
-                self.ser.write(b"E\n")
-                self.enabled = True
-            self.ser.write(cmd.encode())
+            # E: leave HOLD / re-attach servos; without it J lines are ignored after robot_real.sh was
+            # stopped (it sends H). Every time, because WiFi may lose one.
+            self.ser.write(b"E\n" + cmd.encode())
         self.active = True
 
     def ask_version(self):
-        with self.lock:
-            self.ser.write(b"P\n")
-        time.sleep(0.3)
+        for _ in range(8):  # WiFi: a program that was just closed still has the ESP32 for 1 s
+            with self.lock:
+                self.ser.write(b"P\n")
+            time.sleep(0.3)
+            if self.version is not None:
+                break
         return self.version
 
     def relax(self):
         self.active = False
         with self.lock:
             self.ser.write(b"D\n")
-        self.enabled = False
 
 
 def main():
@@ -152,8 +156,7 @@ def main():
     cfg = Config()
     grip = {}
     print(__doc__)
-    time.sleep(0.5)
-    print("state:", arm.state, "range:", arm.range)
+    print("firmware:", arm.ask_version(), "state:", arm.state, "range:", arm.range)
     if arm.state is None:
         print("!! no 'S,' lines received: check port / baud / firmware")
     try:

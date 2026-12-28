@@ -694,13 +694,13 @@ class IbvsNode(Node):
 
     # ------------------------------------------------------------------ main loop
     def check_alone(self):
-        """With a second robot program on the network (other laptop on the same WiFi, forgotten window)
-        both report joint positions and both get our commands: the arm jumps between the two."""
+        """With a second robot program on this laptop (forgotten window) both report joint positions
+        and both get our commands: the arm jumps between the two."""
         if self.count_publishers("/joint_states") < 2:
             self.strikes = 0
             return
         self.strikes += 1                          # a robot program just closed is still listed for ~10 s
-        self.get_logger().error("Có 2 chương trình robot đang chạy (máy khác cùng WiFi hoặc cửa sổ khác), "
+        self.get_logger().error("Có 2 chương trình robot đang chạy (cửa sổ khác chưa tắt), "
                                 "tay sẽ quay loạn. Tắt bớt một cái.")
         if self.state != S.WAIT or self.strikes > 12:
             raise SystemExit

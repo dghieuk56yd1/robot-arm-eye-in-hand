@@ -1,6 +1,8 @@
 #include "arm_hardware/arm_serial_hardware.hpp"
 
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -22,6 +24,8 @@ namespace
 {
 const rclcpp::Logger LOGGER = rclcpp::get_logger("ArmSerialHardware");
 constexpr double kTxPeriod = 0.02;  // s between two "J" lines: one per servo pulse, whatever the controller rate
+constexpr uint16_t kWifiPort = 4210;  // WIFI_PORT in the firmware's config.h
+constexpr double kLost = 0.3;       // s without an "S" line (normal: 0.02): the ESP32 does not hear us either
 
 speed_t to_speed(int baud)
 {
@@ -49,6 +53,7 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_init(
     return it == info_.hardware_parameters.end() ? def : it->second;
   };
   port_ = param("serial_port", "/dev/ttyUSB0");
+  wifi_ = port_.empty() || port_[0] != '/';
   baud_ = std::stoi(param("baud_rate", "115200"));
   range_topic_ = param("range_topic", "/ultrasonic/range");
   range_frame_ = param("range_frame_id", "ultrasonic_link");
@@ -86,6 +91,19 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_init(
 
 bool ArmSerialHardware::open_port()
 {
+  if (wifi_) {
+    esp_address_.sin_family = AF_INET;
+    esp_address_.sin_port = htons(kWifiPort);
+    if (inet_pton(AF_INET, port_.c_str(), &esp_address_.sin_addr) != 1) {
+      RCLCPP_ERROR(LOGGER, "serial_port '%s' is neither a port (/dev/...) nor an IP address", port_.c_str());
+      return false;
+    }
+    fd_ = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    if (fd_ < 0) {
+      RCLCPP_ERROR(LOGGER, "Cannot open a UDP socket: %s", std::strerror(errno));
+    }
+    return fd_ >= 0;
+  }
   fd_ = ::open(port_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
   if (fd_ < 0) {
     RCLCPP_ERROR(LOGGER, "Cannot open %s: %s", port_.c_str(), std::strerror(errno));
@@ -118,6 +136,11 @@ bool ArmSerialHardware::send_raw(const char * data, size_t len)
   if (fd_ < 0) {
     return false;
   }
+  if (wifi_) {  // no connect(): the laptop's address may change when it comes back to the WiFi
+    // errors are no news here: without WiFi there is no answer either, and read() tells that
+    return ::sendto(fd_, data, len, 0, reinterpret_cast<const sockaddr *>(&esp_address_),
+             sizeof(esp_address_)) >= 0;
+  }
   const ssize_t w = ::write(fd_, data, len);
   if (w < 0 && errno != EAGAIN) {
     RCLCPP_ERROR_THROTTLE(LOGGER, *log_clock_, 2000, "Serial write failed: %s", std::strerror(errno));
@@ -139,9 +162,10 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_configure(const rclcpp_
   if (!open_port()) {
     return CallbackReturn::ERROR;
   }
-  // ESP32 resets when the port opens (DTR); give it time to boot.
-  usleep(2000 * 1000);
-  tcflush(fd_, TCIFLUSH);
+  if (!wifi_) {  // ESP32 resets when the port opens (DTR); give it time to boot.
+    usleep(2000 * 1000);
+    tcflush(fd_, TCIFLUSH);
+  }
 
   range_node_ = std::make_shared<rclcpp::Node>("arm_hardware_range");
   range_pub_ = range_node_->create_publisher<sensor_msgs::msg::Range>(
@@ -155,7 +179,11 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_configure(const rclcpp_
   m.min_range = 0.02f;
   m.max_range = 2.0f;
 
-  RCLCPP_INFO(LOGGER, "Opened %s @ %d", port_.c_str(), baud_);
+  if (wifi_) {
+    RCLCPP_INFO(LOGGER, "ESP32 over WiFi: %s", port_.c_str());
+  } else {
+    RCLCPP_INFO(LOGGER, "Opened %s @ %d", port_.c_str(), baud_);
+  }
   return CallbackReturn::SUCCESS;
 }
 
@@ -170,12 +198,18 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_cleanup(const rclcpp_li
 
 hardware_interface::CallbackReturn ArmSerialHardware::on_activate(const rclcpp_lifecycle::State &)
 {
-  send_raw("E\nP\n", 4);  // ESP32: accept joint commands again; tell the firmware version
   // Wait briefly for the first state line so controllers start from the real pose.
-  const auto t0 = std::chrono::steady_clock::now();
-  while (!got_state_ && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2)) {
+  const int tries = wifi_ ? 500 : 200;  // of 10 ms
+  for (int i = 0; i < tries && !got_state_; ++i) {
+    if (i == 0 || (wifi_ && i % 10 == 0)) {  // WiFi loses a line now and then
+      send_raw("E\nP\n", 4);  // ESP32: accept joint commands again; tell the firmware version
+    }
     read(rclcpp::Clock().now(), rclcpp::Duration(0, 0));
     usleep(10 * 1000);
+  }
+  if (!got_state_ && wifi_) {
+    RCLCPP_ERROR(LOGGER, "The ESP32 does not answer over WiFi (%s)", port_.c_str());
+    return CallbackReturn::ERROR;
   }
   if (!got_state_) {
     RCLCPP_WARN(LOGGER, "No state from ESP32 yet, starting from initial values");
@@ -186,6 +220,7 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_activate(const rclcpp_l
   hw_cmd_pos_ = hw_state_pos_;
   prev_state_pos_ = hw_state_pos_;
   active_ = true;
+  active_since_s_ = rclcpp::Clock().now().seconds();
   return CallbackReturn::SUCCESS;
 }
 
@@ -194,9 +229,14 @@ hardware_interface::CallbackReturn ArmSerialHardware::on_deactivate(const rclcpp
   active_ = false;
   // Freeze the arm where it is. We deliberately do NOT cut PWM ("D"): limp MG996R joints
   // would let the arm fall under gravity.
-  if (!send_raw("H\n", 2)) {
+  const bool sent = send_raw("H\n", 2);
+  if (!sent && !wifi_) {
     RCLCPP_ERROR(LOGGER, "Could not send HOLD to ESP32");
     return CallbackReturn::ERROR;
+  }
+  for (int i = 0; wifi_ && i < 4; ++i) {  // in case one gets lost; without any the watchdog stops the arm
+    usleep(20 * 1000);
+    send_raw("H\n", 2);
   }
   RCLCPP_INFO(LOGGER, "Arm held at current pose");
   return CallbackReturn::SUCCESS;
@@ -258,7 +298,12 @@ void ArmSerialHardware::handle_line(const char * line, const rclcpp::Time & time
     }
     got_state_ = true;
     last_state_s_ = time.seconds();
-  } else if (line[0] == 'B' && n == 1) {
+  } else if (line[0] == 'G' && n == 1) {
+    if (wifi_ && active_ && vals[0] > 250.0 && vals[0] < 1000.0 && time.seconds() - active_since_s_ > 2.0) {
+      RCLCPP_WARN_THROTTLE(LOGGER, *log_clock_, 2000,
+        "Weak or busy WiFi: the ESP32 had to wait %.0f ms for a command (normal: 20)", vals[0]);
+    }
+  } else if (line[0] == 'B' && n == 1 && (active_ || !wifi_)) {  // over WiFi B also comes at the first contact
     const int r = static_cast<int>(vals[0]);
     const char * why = r == 1 ? "power-on / USB reconnect" : r == 9 ? "BROWNOUT: 5 V sagged under servo load"
                      : r == 3 ? "software reset" : r == 4 ? "crash (panic)"
@@ -274,6 +319,16 @@ void ArmSerialHardware::handle_line(const char * line, const rclcpp::Time & time
   }
 }
 
+bool ArmSerialHardware::caught_up() const
+{
+  for (size_t i = 0; i < esp_pos_.size(); ++i) {
+    if (std::fabs(esp_pos_[i] - hw_cmd_pos_[i]) > 0.1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 hardware_interface::return_type ArmSerialHardware::read(
   const rclcpp::Time & time, const rclcpp::Duration & period)
 {
@@ -281,12 +336,13 @@ hardware_interface::return_type ArmSerialHardware::read(
     return hardware_interface::return_type::ERROR;
   }
   // Non-blocking read (O_NONBLOCK, VMIN=VTIME=0) into a fixed buffer; parse complete lines.
+  // Over WiFi one read() is one packet, which holds complete lines.
   while (true) {
     if (rx_len_ >= rx_buf_.size() - 1) {
       rx_len_ = 0;  // line too long / garbage: drop it
     }
     const ssize_t n = ::read(fd_, rx_buf_.data() + rx_len_, rx_buf_.size() - 1 - rx_len_);
-    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && !wifi_) {
       RCLCPP_ERROR_THROTTLE(LOGGER, *log_clock_, 2000,
         "Serial read failed on %s: %s (USB cable unplugged / loose?) -> restart robot_real.sh",
         port_.c_str(), std::strerror(errno));
@@ -312,17 +368,28 @@ hardware_interface::return_type ArmSerialHardware::read(
     rx_len_ -= start;
   }
 
-  if (got_state_ && time.seconds() - last_state_s_ > 1.0) {
+  const double silent = got_state_ ? time.seconds() - last_state_s_ : 0.0;
+  if (silent > 1.0) {
     RCLCPP_ERROR_THROTTLE(LOGGER, *log_clock_, 2000,
-      "No data from the ESP32 for %.1f s: USB loose, ESP32 reset, or another program "
-      "(arm_cli) has the port. The arm does not follow commands.", time.seconds() - last_state_s_);
+      "No data from the ESP32 for %.1f s: %s. The arm does not follow commands.", silent,
+      wifi_ ? "WiFi lost, or the ESP32 has no power" :
+      "USB loose, ESP32 reset, or another program (arm_cli) has the port");
+  }
+  const bool was_lost = lost_;
+  if (active_ && silent > kLost) {
+    lost_ = true;
+  } else if (lost_ && caught_up()) {
+    lost_ = false;
+    RCLCPP_WARN(LOGGER, "The ESP32 is back, the arm follows again");
   }
 
   // Hobby servos give no feedback: the ESP32 only echoes the commands ~0.1 s late. MoveIt Servo adds
   // its step to the reported position, so that delay made the arm 5x slower than commanded.
   // While active, report the command itself; before activation, what the ESP32 says.
+  // Also what the ESP32 says while the link is dead, until the arm has caught up: the commands must not run
+  // away from an arm that stands still.
   for (size_t i = 0; i < hw_state_pos_.size(); ++i) {
-    if (!active_) {
+    if (!active_ || lost_) {
       if (got_state_) {
         hw_state_pos_[i] = esp_pos_[i];
       }
@@ -333,7 +400,8 @@ hardware_interface::return_type ArmSerialHardware::read(
 
   const double dt = period.seconds();
   for (size_t i = 0; i < hw_state_pos_.size(); ++i) {
-    hw_state_vel_[i] = dt > 0.0 ? (hw_state_pos_[i] - prev_state_pos_[i]) / dt : 0.0;
+    // (the step from the command to the ESP32's angle and back is no speed)
+    hw_state_vel_[i] = dt > 0.0 && !lost_ && !was_lost ? (hw_state_pos_[i] - prev_state_pos_[i]) / dt : 0.0;
     prev_state_pos_[i] = hw_state_pos_[i];
   }
   return hardware_interface::return_type::OK;
@@ -352,8 +420,12 @@ hardware_interface::return_type ArmSerialHardware::write(
   }
   since_tx_s_ = std::min(since_tx_s_ - kTxPeriod, 0.5 * dt);
   char out[32 + kMaxVals * 16];
-  size_t len = 1;
-  out[0] = 'J';
+  size_t len = 0;
+  if (wifi_) {  // the "E" of on_activate may have got lost, or the ESP32 may have started anew: say it every time
+    out[len++] = 'E';
+    out[len++] = '\n';
+  }
+  out[len++] = 'J';
   for (double q : hw_cmd_pos_) {
     if (!std::isfinite(q)) {
       return hardware_interface::return_type::OK;  // controller not ready yet

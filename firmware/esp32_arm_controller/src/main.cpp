@@ -1,4 +1,4 @@
-// ESP32 arm controller: servo pulses straight from the ESP32 (MCPWM) + HC-SR04, ASCII serial protocol.
+// ESP32 arm controller: servo pulses straight from the ESP32 (MCPWM) + HC-SR04, ASCII protocol over USB or WiFi.
 //
 // PC -> ESP32:  "J,<q1>,<q2>,<q3>,<q4>,<q5>,<q6>\n"   joint targets in rad
 //               "P\n"                                  ping
@@ -10,18 +10,22 @@
 // ESP32 -> PC:  "S,<q1>,...,<q6>\n"                    currently commanded joint positions (rad, after rate limit)
 //               "R,<range_m>\n"                        ultrasonic range in m (-1 = invalid)
 //               "K,<version>\n"                        pong with the version of this program
+//               "G,<ms>\n"                             longest wait for a J in the last second (normal: 20)
 //               "B,<reason>\n"                         just booted (esp_reset_reason(): 1 power-on,
 //                                                      3 software, 4 panic, 5-7 watchdog, 9 BROWNOUT)
+// Without the USB cable the same lines go over WiFi, in UDP packets: see "the PC" below.
 // Boot pose: the last pose is kept in flash (NVS). Opening the serial port resets the ESP32;
 // without this, every reset made the servos jump to the zero pose at full speed.
 #include <Arduino.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
 #include <driver/mcpwm_prelude.h>
 #include <esp_system.h>
 #include "config.h"
 #include "motion.h"
 
-constexpr int VERSION = 4;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
+constexpr int VERSION = 5;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
 
 static mcpwm_cmpr_handle_t pulse_len[NUM_JOINTS];
 static mcpwm_gen_handle_t pulse_out[NUM_JOINTS];
@@ -43,6 +47,8 @@ struct RtcPose { uint32_t magic; float deg[NUM_JOINTS]; uint32_t sum; };
 RTC_NOINIT_ATTR static RtcPose rtc_pose;
 constexpr uint32_t RTC_MAGIC = 0xA53C0FF1;
 static uint32_t last_cmd_ms = 0;
+static uint32_t last_j_ms = 0;
+static uint32_t longest_wait_ms = 0;  // from one J to the next, since the last G
 static bool cmd_seen = false;     // watchdog armed after the first J
 static bool holding = false;      // set by H (ros2_control on_deactivate)
 static bool attached = false;
@@ -126,6 +132,36 @@ static void write_servo(int i, float deg) {
   ESP_ERROR_CHECK(mcpwm_comparator_set_compare_value(pulse_len[i], (uint32_t)clampf(us, c.min_us, c.max_us)));
 }
 
+// ---------------- the PC: over USB, or over WiFi with the same lines in UDP packets ----------------
+// UDP, not TCP: a lost J does not matter, the next one comes 20 ms later. TCP would hold that one back until the
+// lost one has been sent again.
+constexpr uint32_t WIFI_AFTER_MS = 4000;  // no command over USB for so long (also after the start): open the network
+constexpr uint32_t PC_GONE_MS = 1000;     // a PC that is silent for so long has gone: another one may take over
+constexpr size_t LINE_SIZE = 128;
+struct Link { char line[LINE_SIZE]; size_t len; uint32_t last_ms; };  // last_ms: of the last command that came this way
+static Link usb, wifi;
+RTC_NOINIT_ATTR static uint32_t rtc_wifi;  // RTC_MAGIC: the last command came over WiFi
+static bool wifi_on = false;
+static WiFiUDP udp;
+static IPAddress pc_ip;
+static uint16_t pc_port = 0;  // 0 = no PC on the WiFi side
+
+static void say(const char *format, ...) {
+  char text[LINE_SIZE];
+  va_list values;
+  va_start(values, format);
+  vsnprintf(text, sizeof(text), format, values);
+  va_end(values);
+  Serial.print(text);
+  if (pc_port == 0) return;
+  udp.beginPacket(pc_ip, pc_port);
+  udp.write((const uint8_t *)text, strlen(text));
+  udp.endPacket();
+}
+
+// Why we (re)started: a brownout here means the 5 V rail sagged under servo load.
+static void tell_boot() { say("B,%d\n", (int)esp_reset_reason()); }
+
 // ---------------- HC-SR04 (pulseIn, same as the classic test sketch) ----------------
 // The interrupt version read -1 on this module while a plain pulseIn sketch worked.
 // pulseIn blocks at most US_ECHO_TIMEOUT_US (~15 ms): started right after a servo step it is over
@@ -160,7 +196,7 @@ static void ultrasonic_update() {
   }
   range_hist[range_idx] = r;
   range_idx = (range_idx + 1) % 3;
-  Serial.printf("R,%.3f\n", median3(range_hist[0], range_hist[1], range_hist[2]));
+  say("R,%.3f\n", median3(range_hist[0], range_hist[1], range_hist[2]));
 }
 
 // ---------------- boot pose (RTC memory, then flash) ----------------
@@ -202,19 +238,18 @@ static void pose_save_update() {
   if (still) save_pose(false);
 }
 
-// ---------------- serial protocol ----------------
-static char line_buf[128];
-static size_t line_len = 0;
-
-static void handle_line(char *line) {
+// ---------------- commands ----------------
+// -> false if the line is none of ours
+static bool handle_line(char *line) {
   switch (line[0]) {
-    case 'P': Serial.printf("K,%d\n", VERSION); return;
-    case 'H': holding = true; freeze_targets(); save_pose(true); return;
-    case 'E': holding = false; attach_all(); last_cmd_ms = millis(); return;
-    case 'D': freeze_targets(); save_pose(true); detach_all(); return;
+    case 'P': say("K,%d\n", VERSION); return true;
+    case 'H': holding = true; freeze_targets(); save_pose(true); return true;
+    case 'E': holding = false; attach_all(); last_cmd_ms = millis(); return true;
+    case 'D': freeze_targets(); save_pose(true); detach_all(); return true;
     default: break;
   }
-  if (line[0] != 'J' || line[1] != ',' || holding) return;
+  if (line[0] != 'J' || line[1] != ',') return false;
+  if (holding) return true;
 
   float q[NUM_JOINTS];
   int n = 0;
@@ -223,28 +258,62 @@ static void handle_line(char *line) {
        tok = strtok_r(nullptr, ",", &save)) {
     q[n++] = atof(tok);
   }
-  if (n != NUM_JOINTS) return;  // malformed -> ignore
+  if (n != NUM_JOINTS) return false;  // malformed -> ignore
   for (int i = 0; i < NUM_JOINTS; ++i) target_deg[i] = rad_to_servo_deg(i, q[i]);
-  last_cmd_ms = millis();
+  const uint32_t now = millis();
+  if (cmd_seen) longest_wait_ms = max(longest_wait_ms, now - last_j_ms);
+  last_cmd_ms = last_j_ms = now;
   cmd_seen = true;
   wd_tripped = false;
   attach_all();
+  return true;
 }
 
-static void serial_update() {
-  while (Serial.available()) {
-    const char ch = (char)Serial.read();
-    if (ch == '\n' || ch == '\r') {
-      if (line_len > 0) {
-        line_buf[line_len] = '\0';
-        handle_line(line_buf);
-        line_len = 0;
-      }
-    } else if (line_len < sizeof(line_buf) - 1) {
-      line_buf[line_len++] = ch;
-    } else {
-      line_len = 0;  // overflow -> drop line
+static void take(Link &link, char ch) {
+  if (ch == '\n' || ch == '\r') {
+    link.line[link.len] = '\0';
+    if (link.len > 0 && handle_line(link.line)) {
+      link.last_ms = millis();
+      rtc_wifi = &link == &wifi ? RTC_MAGIC : 0;
     }
+    link.len = 0;
+  } else if (link.len < LINE_SIZE - 1) {
+    link.line[link.len++] = ch;
+  } else {
+    link.len = 0;  // overflow -> drop line
+  }
+}
+
+static void usb_update() {
+  while (Serial.available()) take(usb, (char)Serial.read());
+}
+
+static void wifi_begin() {  // takes up to 1 s, the servos hold still meanwhile
+  WiFi.persistent(false);
+  wifi_on = WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, WIFI_CHANNEL) && udp.begin(WIFI_PORT);
+  WiFi.setTxPower(WIFI_POWER_11dBm);     // enough within a room, and the ESP32 draws less current
+  if (!wifi_on) usb.last_ms = millis();  // try again after WIFI_AFTER_MS
+}
+
+static void wifi_update() {
+  if (!wifi_on) {
+    if (millis() - usb.last_ms > WIFI_AFTER_MS) wifi_begin();
+    return;
+  }
+  if (millis() - wifi.last_ms > PC_GONE_MS) pc_port = 0;
+  while (udp.parsePacket() > 0) {
+    char text[2 * LINE_SIZE];
+    const int n = udp.read(text, sizeof(text));
+    while (udp.available()) udp.read();  // too long to be ours
+    if (millis() - usb.last_ms < PC_GONE_MS) continue;  // the PC at the cable goes first
+    if (pc_port != 0 && (udp.remotePort() != pc_port || udp.remoteIP() != pc_ip)) continue;  // one PC at a time
+    pc_ip = udp.remoteIP();
+    pc_port = udp.remotePort();
+    static bool told = false;
+    if (!told) tell_boot();
+    told = true;
+    wifi.len = 0;
+    for (int i = 0; i < n; ++i) take(wifi, text[i]);
   }
 }
 
@@ -276,9 +345,22 @@ static void state_update() {
   const uint32_t now = millis();
   if (now - last_ms < 20) return;  // 50 Hz
   last_ms = now;
-  Serial.print("S");
-  for (int i = 0; i < NUM_JOINTS; ++i) Serial.printf(",%.4f", servo_deg_to_rad(i, current_deg[i]));
-  Serial.print("\n");
+  char text[LINE_SIZE - 2] = "S";
+  for (int i = 0; i < NUM_JOINTS; ++i) {
+    const size_t n = strlen(text);
+    snprintf(text + n, sizeof(text) - n, ",%.4f", servo_deg_to_rad(i, current_deg[i]));
+  }
+  say("%s\n", text);
+}
+
+// Once a second: how long did the arm have to wait for the PC?
+static void wait_update() {
+  static uint32_t last_ms = 0;
+  const uint32_t now = millis();
+  if (!cmd_seen || now - last_ms < 1000) return;
+  last_ms = now;
+  say("G,%lu\n", (unsigned long)max(longest_wait_ms, now - last_j_ms));
+  longest_wait_ms = 0;
 }
 
 void setup() {
@@ -309,12 +391,14 @@ void setup() {
   pinMode(US_TRIG_PIN, OUTPUT);
   pinMode(US_ECHO_PIN, INPUT);
   digitalWrite(US_TRIG_PIN, LOW);
-  // tell the PC why we (re)started: a brownout here means the 5 V rail sagged under servo load
-  Serial.printf("B,%d\n", (int)esp_reset_reason());
+  tell_boot();
+  // back from a brownout or a crash in the middle of a run over WiFi: the PC is waiting
+  if (esp_reset_reason() != ESP_RST_POWERON && rtc_wifi == RTC_MAGIC) wifi_begin();
 }
 
 void loop() {
-  serial_update();
+  usb_update();
+  wifi_update();
   if (cmd_seen && !wd_tripped && millis() - last_cmd_ms > CMD_TIMEOUT_MS) {
     freeze_targets();  // PC silent: stop where we are (servos keep holding torque)
     save_pose(true);
@@ -322,5 +406,6 @@ void loop() {
   }
   if (servo_update()) ultrasonic_update();
   state_update();
+  wait_update();
   pose_save_update();
 }

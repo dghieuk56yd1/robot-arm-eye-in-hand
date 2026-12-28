@@ -36,21 +36,22 @@ Script tự cài ROS 2, MoveIt, YOLO, tải mô hình nhận dạng và build. X
 
 **Nguồn:**
 - Servo lấy điện từ **nguồn 5 V rời (nên ≥ 10 A)**, cắm vào hàng **V** (+) và **G** (−) của board mở rộng.
-- ESP32 lấy điện từ **cáp USB** của laptop.
+- ESP32 lấy điện từ **cáp USB** của nó: cắm vào laptop (chạy bằng dây) hoặc vào **củ sạc điện thoại 5 V** (chạy bằng WiFi, xem mục 3).
 - **Rút jumper 5V–V trên board mở rộng**, để servo kéo dòng không làm ESP32 khởi động lại.
+- Chỉ khi chạy bằng WiFi mà không muốn dùng củ sạc: cho ESP32 lấy điện từ nguồn 5 V của servo (chân VIN vào +5 V, GND vào mass) bằng cách cắm lại jumper vào **5V–V**, **không bao giờ vào 3V–V** (cháy ESP32). Cách này dễ bị sụt áp hơn, thấy báo `BROWNOUT` thì quay lại củ sạc. Nhớ rút jumper ra trước khi cắm cáp USB vào laptop.
 - Không cắm nguồn vào hàng **S**.
 
-Cắm thêm USB camera cổ tay vào laptop.
+Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 
 ## 3. Chạy
 
-**Chỉ khi thay ESP32 mới, calibrate lại servo hoặc `test_servo.sh`, `test_base.sh` báo firmware cũ:** nạp firmware. Robot giao kèm đã nạp sẵn.
+**Chỉ khi thay ESP32 mới, calibrate lại servo hoặc `test_servo.sh`, `test_base.sh` báo firmware cũ:** cắm cáp USB của ESP32 vào laptop rồi nạp firmware. Robot giao kèm đã nạp sẵn.
 ```bash
 ./scripts/flash.sh
 ```
 
 **Mỗi lần dùng:**
-1. **Đỡ tay robot**, bật nguồn 5 V, cắm USB ESP32 và camera.
+1. **Đỡ tay robot**, bật nguồn 5 V, cắm camera vào laptop, cắm cáp USB của ESP32 vào laptop (dây) hoặc củ sạc (WiFi).
 2. Đặt vật cách tâm đế khoảng **20–28 cm**, phía trước robot.
 3. Chạy:
    ```bash
@@ -65,6 +66,14 @@ Cắm thêm USB camera cổ tay vào laptop.
 | 3 | về tư thế home |
 | 4 | về home rồi tắt |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
+
+**Nối ESP32 bằng dây hay WiFi:** `start.sh` tự chọn, menu và cách gắp y hệt nhau.
+- **Dây:** cáp USB của ESP32 cắm vào laptop.
+- **WiFi:** cáp USB đó cắm vào củ sạc. Khoảng 5 giây sau ESP32 tự phát WiFi `robot-arm` (không cần router), `start.sh` tự nối laptop vào. Tắt robot thì laptop tự về WiFi cũ.
+- Đang cắm dây mà muốn thử WiFi: `WIFI=1 ./scripts/start.sh`.
+- Lúc chạy bằng WiFi thì laptop không vào Internet bằng WiFi được. Robot không cần Internet; cần thì cắm dây LAN hoặc điện thoại qua USB.
+- WiFi rớt thì tay đứng yên, có lại thì tự làm tiếp. Để laptop trong cùng phòng, đừng mở danh sách WiFi của Ubuntu lúc tay đang chạy (máy dò mạng làm tay khựng).
+- Mật khẩu đang là `robot-arm-2026`, ai biết cũng điều khiển được tay, nên hãy đổi: `WIFI_PASSWORD` trong `firmware/esp32_arm_controller/include/config.h` (ít nhất 8 ký tự), rồi cắm dây và chạy `./scripts/flash.sh`. Tên mạng và kênh cũng ở đó.
 
 **AI, dùng cho cả phím 1, 2 và 5:**
 - **YOLOv8 + ByteTrack** nhận ra vật và giữ đúng vật đó (khung đỏ trong cửa sổ camera).
@@ -162,17 +171,20 @@ HOLD=1 NO_GRIP=1 BACK=0.015 RIGHT=0.0 MIN_Z=0.02 ./scripts/ibvs.sh   # hạ xu�
 ```
 Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch trái thì tăng `RIGHT`. Kẹp phía trên tâm quả làm quả bị đẩy ra thì giảm `MIN_Z` mỗi lần 0.003. Ưng rồi thì ghi vào dòng của vật đó trong `ibvs.yaml`, ví dụ `- "orange height=0.02 grip=70 back=0.015 min_z=0.017"`.
 
-Đo góc kẹp: tắt `start.sh`, chạy `python3 tools/arm_cli.py /dev/ttyUSB0`, gõ `6 0` (mở), `6 10`, `6 20`... tới khi vừa ôm chặt vật.
+Đo góc kẹp: tắt `start.sh`, cắm cáp USB của ESP32 vào laptop, chạy `python3 tools/arm_cli.py /dev/ttyUSB0`, gõ `6 0` (mở), `6 10`, `6 20`... tới khi vừa ôm chặt vật.
 
 ## 5. Khi gặp lỗi
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `no ESP32 serial port found` | kiểm tra cáp USB. Ubuntu 22.04 đôi khi chiếm cổng CH340: `sudo apt remove brltty` rồi cắm lại |
+| `no ESP32 serial port found` (khi nạp firmware), hoặc cắm dây mà vẫn báo `Không thấy cáp USB của ESP32` | kiểm tra cáp USB (có loại cáp chỉ để sạc). Ubuntu 22.04 đôi khi chiếm cổng CH340: `sudo apt remove brltty` rồi cắm lại |
+| `Không thấy WiFi "robot-arm"` | ESP32 chưa có điện (pin dự phòng có loại tự ngắt, nên dùng củ sạc), hoặc đang chạy firmware cũ: cắm dây, chạy `./scripts/flash.sh` |
+| `Chưa tự vào được WiFi "robot-arm"` | bấm biểu tượng WiFi của Ubuntu, chọn `robot-arm`, nhập mật khẩu, rồi chạy lại `start.sh` |
+| `Weak or busy WiFi` | WiFi yếu hoặc nhiều mạng xung quanh: để laptop gần tay hơn, đổi `WIFI_CHANNEL` (1, 6 hoặc 11) trong `config.h` rồi nạp lại. Không hết thì chạy bằng dây |
 | `Permission denied` ở cổng USB | khởi động lại máy sau khi chạy `install.sh` |
 | `wrist camera not found` | cắm lại camera. Dùng camera khác: `VIDEO=/dev/video2 ./scripts/start.sh` |
-| `No data from the ESP32` | cáp USB của ESP32 lỏng hoặc bị rút ra: tắt `start.sh`, cắm lại cáp rồi chạy lại. Tự mất dù không ai chạm vào: chạy `./scripts/test_power.sh` để đo nguồn |
-| `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo |
+| `No data from the ESP32` | **Dây:** cáp USB của ESP32 lỏng hoặc bị rút ra: tắt `start.sh`, cắm lại cáp rồi chạy lại. **WiFi:** ESP32 mất điện hoặc laptop ở xa, có lại thì tay tự chạy tiếp (`The ESP32 is back`). Tự mất dù không ai chạm vào: chạy `./scripts/test_power.sh` để đo nguồn |
+| `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo. Chạy bằng WiFi thì cho ESP32 lấy điện từ củ sạc |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
@@ -180,7 +192,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |
 | Tay giật mà chưa rõ vì sao | mỗi lần giật bấm Enter, Ctrl+C rồi làm theo dòng `KẾT LUẬN`. Nếu nó báo "lệnh vẫn êm": tắt `start.sh`, chạy `./scripts/test_servo.sh` (2 phút, không dùng camera) để biết lỗi ở servo, dây hay nguồn |
 | Đế thỉnh thoảng văng mạnh một cái rồi quay lại | do dây, nguồn hoặc servo đế: nối lại dây D13 cho chắc, siết horn, tắt `start.sh` rồi chạy `./scripts/test_power.sh` để đo nguồn lúc 1, 3 và 5 servo cùng chạy (hàng V–G phải ≥ 4,8 V, cần đồng hồ đo); vẫn bị thì thay servo đế |
-| `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác hoặc máy khác cùng WiFi. Mỗi máy tự có `ROS_DOMAIN_ID` riêng; nếu tự đặt thì đừng đặt trùng |
+| `Có 2 chương trình robot đang chạy` | tắt robot ở cửa sổ khác. Máy khác cùng mạng thì không ảnh hưởng: các chương trình ROS chỉ nói chuyện với nhau trong máy (`scripts/_env.sh`) |
 | Kẹp chạm bàn | tăng `min_tool_z` thêm 0.005 |
 | Kẹp chưa tới vật | giảm `min_tool_z` bớt 0.005 |
 
@@ -188,7 +200,7 @@ Log từng phần nằm trong thư mục `logs/`.
 
 ## 6. Calibrate lại (chỉ khi thay servo, tháo horn hoặc thay camera)
 
-- **Servo:** `python3 tools/arm_cli.py /dev/ttyUSB0`, dùng `setzero`, `flip`, `scale`, `open`, `close` (tool có hướng dẫn), rồi `./scripts/flash.sh`. Tư thế 0 của robot: [docs/zero_pose.png](docs/zero_pose.png).
+- **Servo:** `python3 tools/arm_cli.py /dev/ttyUSB0`, dùng `setzero`, `flip`, `scale`, `open`, `close` (tool có hướng dẫn), rồi `./scripts/flash.sh`. Qua WiFi: nối laptop vào WiFi `robot-arm` rồi thay `/dev/ttyUSB0` bằng `192.168.4.1` (nạp firmware thì vẫn phải cắm dây). Tư thế 0 của robot: [docs/zero_pose.png](docs/zero_pose.png).
 - **Camera:** in [bàn cờ](docs/checkerboard_8x6_25mm.pdf) đúng tỉ lệ 100%, chạy `./scripts/camera.sh`, ở cửa sổ khác chạy `./scripts/calib_camera.sh`, xong chạy `./scripts/save_calib.sh`.
 
 ## 7. Cấu trúc
@@ -197,14 +209,14 @@ Log từng phần nằm trong thư mục `logs/`.
 Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (AI đoán vị trí + AI chọn hệ số + IBVS + trình tự gắp)
                                                               │
                                    MoveIt Servo (căn vật) ◄───┴───► quỹ đạo mượt (di chuyển, hạ, nâng)
-                                              └──────► ros2_control ──► arm_hardware ──USB──► ESP32 ──► servo
+                                              └──────► ros2_control ──► arm_hardware ──USB hoặc WiFi──► ESP32 ──► servo
 ```
 
 | Thư mục | Nội dung |
 |---|---|
-| `firmware/esp32_arm_controller` | chương trình ESP32: điều khiển servo có giới hạn gia tốc, đọc HC-SR04 |
+| `firmware/esp32_arm_controller` | chương trình ESP32: điều khiển servo có giới hạn gia tốc, đọc HC-SR04, tự phát WiFi khi không có dây |
 | `ros2_ws/src/arm_description` | mô hình robot (URDF) |
-| `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32 |
+| `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32: gửi góc 50 lần mỗi giây, nhận lại góc đang chạy. Dây (115200 baud) và WiFi (gói UDP, cổng 4210) dùng chung một kiểu lệnh |
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật, sửa timestamp của camera (`picture_clock.py`) |
 | `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, mạng GRU đoán vị trí vật (`predictor.py`), mạng chọn hệ số điều khiển (`gain.py`), Kalman và luật mờ (`speed.py`) |
