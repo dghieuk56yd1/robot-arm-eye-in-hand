@@ -66,9 +66,9 @@ Cắm thêm USB camera cổ tay vào laptop.
 | 4 | về home rồi tắt |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
 
-**AI khi bám vật:**
+**AI, dùng cho cả phím 1, 2 và 5:**
 - **YOLOv8 + ByteTrack** nhận ra vật và giữ đúng vật đó (khung đỏ trong cửa sổ camera).
-- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`).
+- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`). Lúc tay đang căn để gắp mà vật bị dời thì tay bám sát hơn. Phím 1, 2 căn quá 6 giây chưa xong thì tạm bỏ phần đoán (chữ `AI` đổi thành `Kalman`), để đế yếu không lắc mãi.
 - **Mạng chọn hệ số điều khiển** (30 lần mỗi giây): tốc độ tay = hệ số × độ lệch. Mạng nhìn vật còn lệch bao xa, chạy nhanh hay chậm, tới gần hay ra xa, hình cũ bao lâu, khung nhận dạng có rung không, rồi chọn hệ số. Nó tự học bằng cách thử hơn một triệu lần trong mô phỏng (học tăng cường), bắt đầu từ bảng luật mờ.
 - Tắt cả hai mạng để so sánh: `AI=0 ./scripts/start.sh`, khi đó chỉ còn bộ lọc Kalman và luật mờ. Dừng bằng Ctrl+C thì hiện hệ số đã chọn, tay cách vật trung bình bao nhiêu cm và số lần giật, so hai lần chạy với nhau.
 

@@ -416,6 +416,15 @@ class IbvsNode(Node):
         speed is an error of the arm, and running after that makes the arm swing."""
         return self.fuzzy.moving(self.track.speed) if self.follow else 0.0
 
+    def foresight(self) -> float:
+        """How much of what the network expects counts for the place to aim at, 0..1. Before grasping all of it, so
+        that the arm does not come late when somebody moves the object. But a base that is weaker than servo_speed
+        says makes a still object seem to run, and the arm swings to and fro after what the network expects: if it
+        has not come to rest after 6 s, it goes on without."""
+        if self.follow or not self.track.net:
+            return self.moving()
+        return float(np.clip((8.0 - (self.now() - self.state_t)) / 2.0, 0.0, 1.0))
+
     def height(self) -> float:
         """Height of the object's centre above the table."""
         return self.held_z if self.follow else self.obj("height", "object_height")
@@ -430,7 +439,7 @@ class IbvsNode(Node):
         depth_source sonar: Z = median of the last HC-SR04 readings (fallback: bbox size). It looks at
         the table at a slant beside the object and jumped 0.19 -> 1.1 m, which made APPROACH diverge."""
         # where it will be when the arm gets there
-        p = self.track.at(self.now() + self.g("look_ahead"), self.moving())
+        p = self.track.at(self.now() + self.g("look_ahead"), self.foresight())
         cam = self.cam_chain.fk(self.q)
         c = cam[:3, :3].T @ (np.array([p[0], p[1], self.height()]) - cam[:3, 3])
         z = max(float(c[2]), 0.02)
@@ -447,7 +456,7 @@ class IbvsNode(Node):
         (px), and a line of text."""
         m = PolygonStamped()
         m.header.stamp = self.get_clock().now().to_msg()
-        m.header.frame_id = "AI" if self.track.net else "Kalman"
+        m.header.frame_id = "AI" if self.track.net and (self.follow or self.foresight() > 0.0) else "Kalman"
         m.polygon.points = [Point32(x=float(self.cx + self.fx * p[0]), y=float(self.cy + self.fy * p[1])) for p in (s, goal)]
         self.pub_marks.publish(m)
         self.pub_info.publish(String(data=(

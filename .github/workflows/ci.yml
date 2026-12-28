@@ -18,10 +18,12 @@ jobs:
         run: |
           source /opt/ros/humble/setup.bash
           cd ros2_ws && colcon build --event-handlers console_cohesion+
-      - name: unit tests (pure python)
+      - name: unit tests
         shell: bash
         run: |
           apt-get install -y python3-pytest
+          source /opt/ros/humble/setup.bash
+          export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
           cd ros2_ws/src
           (cd arm_ibvs && python3 -m pytest -q test)
           (cd arm_vision && python3 -m pytest -q test)
