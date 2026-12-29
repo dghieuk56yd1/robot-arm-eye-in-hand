@@ -9,11 +9,13 @@ Service:
 """
 import math
 import os
+import platform
 import time
 
 import cv2
 import numpy as np
 import rclpy
+import yaml
 from cv_bridge import CvBridge
 from geometry_msgs.msg import PolygonStamped
 from rclpy.node import Node
@@ -41,6 +43,7 @@ class YoloTrackerNode(Node):
         p("model", "yolov8n.pt")
         p("device", "cpu")
         p("imgsz", 640)
+        p("convert_only", False)  # make the model for this CPU (see load_model), then quit
         p("conf", 0.4)
         p("iou", 0.5)
         p("tracker", "bytetrack.yaml")
@@ -61,6 +64,8 @@ class YoloTrackerNode(Node):
             self.device = "0" if torch.cuda.is_available() else "cpu"
         self.get_logger().info(f"running on {'GPU' if self.device != 'cpu' else 'CPU (slower)'}")
         self.model = self.load_model(YOLO, gp("model"))
+        if gp("convert_only"):
+            raise SystemExit
         # tracker: a bare file name found in this package's config/ (e.g. bytetrack_arm.yaml)
         # is used from there; otherwise ultralytics looks it up itself (bytetrack.yaml)
         self.tracker = gp("tracker")
@@ -135,22 +140,30 @@ class YoloTrackerNode(Node):
         self.get_logger().info(f"YOLO model {gp('model')} ready, classes={wanted or 'all'}")
 
     def load_model(self, yolo, path):
-        """On a CPU use the OpenVINO version of the model (2-3x faster), made once next to the .pt."""
+        """On a CPU use the OpenVINO version of the model (NCNN on a Raspberry Pi), made once next to the .pt.
+        It is 2-3x faster."""
         if self.device == "cpu" and path.endswith(".pt"):
+            imgsz = self.get_parameter("imgsz").value
+            kind, size = "openvino", [imgsz, imgsz]
+            if platform.machine() == "aarch64":
+                kind, size = "ncnn", [math.ceil(imgsz * 480 / 640 / 32) * 32, imgsz]   # only the camera's 4:3
             try:
-                import openvino  # noqa: F401
-                ov = path[:-3] + "_openvino_model"
-                made = os.path.join(ov, "metadata.yaml")
-                if not os.path.exists(made) or os.path.exists(path) and os.path.getmtime(path) > os.path.getmtime(made):
-                    self.get_logger().info("new model on this CPU: converting it to OpenVINO")
-                    yolo(path).export(format="openvino", imgsz=self.get_parameter("imgsz").value)
-                model = yolo(ov, task="detect")
-                model.predict(np.zeros((480, 640, 3), np.uint8), device="cpu", verbose=False,
-                              imgsz=self.get_parameter("imgsz").value)
-                self.get_logger().info("using OpenVINO")
+                __import__(kind)
+                fast = f"{path[:-3]}_{kind}_model"
+                made = os.path.join(fast, "metadata.yaml")
+                if not os.path.exists(made) or os.path.exists(path) and os.path.getmtime(path) > os.path.getmtime(made) \
+                        or yaml.safe_load(open(made)).get("imgsz") != size:
+                    self.get_logger().info(f"new model on this CPU: converting it to {kind}")
+                    yolo(path).export(format=kind, imgsz=size)
+                model = yolo(fast, task="detect")
+                model.predict(np.zeros((480, 640, 3), np.uint8), device="cpu", verbose=False, imgsz=size)
+                t0 = time.perf_counter()
+                for _ in range(3):
+                    model.predict(np.zeros((480, 640, 3), np.uint8), device="cpu", verbose=False, imgsz=size)
+                self.get_logger().info(f"using {kind}, {(time.perf_counter() - t0) / 3 * 1e3:.0f} ms per picture")
                 return model
             except Exception as exc:  # noqa: BLE001 - plain PyTorch still works
-                self.get_logger().warn(f"OpenVINO not used: {exc}")
+                self.get_logger().warn(f"{kind} not used: {exc}")
         return yolo(path)
 
     def check_duplicate(self):

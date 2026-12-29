@@ -2,6 +2,7 @@
 #   PORT=/dev/ttyUSB1 ./scripts/...   this port (not used by another program)
 #   WIFI=1 ./scripts/...              WiFi although the cable is plugged in
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ -d "${ROBOT_ROS:-$HOME/robot-ros}/envs/robot" ] && source "$ROOT/scripts/_env.sh"   # Raspberry Pi: python3 with all packages
 leave_wifi() { :; }   # _wifi.sh replaces it
 if [ -z "$PORT" ] && [ -z "$WIFI" ]; then
   # the ttyUSB number changes after a USB reconnect; the by-id name does not

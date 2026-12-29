@@ -1,6 +1,17 @@
 # shared: source ROS 2 + this workspace
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source /opt/ros/humble/setup.bash
+if [ -d "${ROBOT_ROS:-$HOME/robot-ros}/envs/robot" ] && [ ! -d /opt/ros/humble ]; then   # Raspberry Pi (install_pi.sh)
+  export PI=1 MAMBA_ROOT_PREFIX="${ROBOT_ROS:-$HOME/robot-ros}" MAMBA_EXE="${ROBOT_ROS:-$HOME/robot-ros}/micromamba"
+  if [ "$CONDA_PREFIX" != "$MAMBA_ROOT_PREFIX/envs/robot" ]; then
+    eval "$("$MAMBA_EXE" shell hook -s bash)"; micromamba activate robot
+  fi
+  export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+  # Idle threads sleep instead of spinning: camera driver and YOLO took the processor away from each other,
+  # on a test computer with 4 ARM cores YOLO did 3 pictures per second instead of 16.
+  export OMP_WAIT_POLICY=PASSIVE KMP_BLOCKTIME=0
+else
+  source /opt/ros/humble/setup.bash
+fi
 if [ -f "$REPO/ros2_ws/install/setup.bash" ]; then source "$REPO/ros2_ws/install/setup.bash"; fi
 # Camera images (~900 KB/frame) lag badly on the default FastDDS (large messages get fragmented
 # and dropped). CycloneDDS handles them fine. All scripts use the same middleware.

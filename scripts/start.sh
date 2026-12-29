@@ -51,7 +51,7 @@ if [ -z "$NO_CAMERA" ]; then
   wait_for camera "Timer triggering" 20 "kiểm tra cáp USB camera"
   run vision ./scripts/vision.sh
   wait_for vision "YOLO model .* ready" 90 "chạy lại ./scripts/install_yolo.sh"
-  run view ./scripts/view_camera.sh yolo
+  [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && run view ./scripts/view_camera.sh yolo
 fi
 
 ibvs() {  # chạy ở cửa sổ này; Ctrl+C dừng gắp và quay lại menu

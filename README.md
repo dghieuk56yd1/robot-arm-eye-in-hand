@@ -21,6 +21,8 @@ cd robot-arm-eye-in-hand
 
 Script tự cài ROS 2, MoveIt, YOLO, tải mô hình nhận dạng và build. Xong thì **khởi động lại máy**.
 
+Muốn chạy bằng **Raspberry Pi 5 thay laptop**: xem [mục 7](#7-chạy-bằng-raspberry-pi-5-thay-laptop).
+
 ## 2. Đấu dây
 
 | ESP32 | Tới |
@@ -203,7 +205,34 @@ Log từng phần nằm trong thư mục `logs/`.
 - **Servo:** `python3 tools/arm_cli.py /dev/ttyUSB0`, dùng `setzero`, `flip`, `scale`, `open`, `close` (tool có hướng dẫn), rồi `./scripts/flash.sh`. Qua WiFi: nối laptop vào WiFi `robot-arm` rồi thay `/dev/ttyUSB0` bằng `192.168.4.1` (nạp firmware thì vẫn phải cắm dây). Tư thế 0 của robot: [docs/zero_pose.png](docs/zero_pose.png).
 - **Camera:** in [bàn cờ](docs/checkerboard_8x6_25mm.pdf) đúng tỉ lệ 100%, chạy `./scripts/camera.sh`, ở cửa sổ khác chạy `./scripts/calib_camera.sh`, xong chạy `./scripts/save_calib.sh`.
 
-## 7. Cấu trúc
+## 7. Chạy bằng Raspberry Pi 5 (thay laptop)
+
+Pi chạy hết: nhận dạng, AI, ROS 2, MoveIt. ESP32 nối với Pi qua WiFi (hoặc cáp USB), camera cổ tay cắm USB vào Pi. Code và menu giống hệt bản laptop.
+
+**Cần:** Raspberry Pi 5 loại 8 GB (4 GB vẫn thử được), **nguồn 27 W (5 V 5 A)**, **quạt tản nhiệt**, thẻ nhớ 32 GB trở lên, màn hình + bàn phím. Pi có nguồn riêng, không lấy điện từ nguồn 5 V của servo.
+
+**Cài (một lần):**
+1. Dùng Raspberry Pi Imager ghi **Raspberry Pi OS (64-bit)** vào thẻ, điền sẵn WiFi và quốc gia (country) trong phần cài đặt.
+2. Trên Pi, mở Terminal:
+   ```bash
+   sudo apt install -y git
+   git clone https://github.com/dghieuk56yd1/robot-arm-eye-in-hand.git
+   cd robot-arm-eye-in-hand
+   ./scripts/install_pi.sh
+   ```
+   Script tải khoảng 1 GB, cài ROS 2 Humble vào thư mục riêng `~/robot-ros` (không đụng tới hệ thống của Pi), build và chuyển mô hình nhận dạng sang dạng NCNN cho nhanh. Script cũng cho tài khoản của bạn đổi WiFi của Pi mà không hỏi mật khẩu, để `start.sh` tự vào WiFi của ESP32. Bị ngắt giữa chừng thì chạy lại lệnh cuối. Xong thì **khởi động lại Pi**.
+3. ESP32 phải có firmware 5 trở lên: nạp từ laptop bằng `./scripts/flash.sh`, một lần.
+
+**Chạy:** cắm camera vào cổng USB màu xanh của Pi, ESP32 cắm củ sạc, đỡ tay, bật nguồn 5 V, rồi `./scripts/start.sh`. Pi tự vào WiFi `robot-arm`; lúc đó muốn có Internet thì cắm dây LAN. Điều khiển Pi từ xa (SSH, VNC) thì phải qua dây LAN, vì WiFi của Pi đang dùng cho ESP32.
+
+**Khác bản laptop:**
+- Pi không có card đồ hoạ nên nhận dạng ít hình hơn, ước tính 5–8 hình mỗi giây. Gắp vật đứng yên thì đủ (trong mô phỏng 3 hình mỗi giây vẫn gắp được), bám vật cầm trên tay (phím 5) phải đưa chậm. Tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
+- Không tự xoay cổ tay theo hướng chai nằm: đặt chai thẳng theo hướng kẹp.
+- RViz tắt để nhẹ máy, muốn xem: `RVIZ=1 ./scripts/start.sh`.
+- Xem tốc độ nhận dạng: `grep "per picture" logs/vision.log`.
+- Muốn nhanh hơn: train model nhỏ **trên laptop có card NVIDIA** bằng bộ ảnh của bạn, `PI=1 ./scripts/train.sh`, rồi chép `arm_objects_pi.pt` vào thư mục này trên Pi, `start.sh` tự dùng. Đừng chỉ giảm cỡ ảnh của `arm_objects.pt`: nó bỏ sót vật.
+
+## 8. Cấu trúc
 
 ```
 Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (AI đoán vị trí + AI chọn hệ số + IBVS + trình tự gắp)
@@ -221,6 +250,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (A
 | `ros2_ws/src/arm_vision` | nhận dạng và bám vật, sửa timestamp của camera (`picture_clock.py`) |
 | `ros2_ws/src/arm_ibvs` | thuật toán IBVS, trình tự gắp, mạng GRU đoán vị trí vật (`predictor.py`), mạng chọn hệ số điều khiển (`gain.py`), Kalman và luật mờ (`speed.py`) |
 | `scripts`, `tools` | các lệnh chạy, công cụ calibrate, train, thử servo, đế và nguồn |
+| `pi` | danh sách gói (đúng phiên bản) cho Raspberry Pi |
 | `arm_objects.pt` | model YOLO đã train bằng ảnh của chính robot này: chai, cam, bóng nhỏ |
 
 **Trình tự gắp:** tìm vật → căn (IBVS) → tiến lại gần → xoay cổ tay theo vật → hạ xuống → kẹp → nâng → đặt → lặp lại.

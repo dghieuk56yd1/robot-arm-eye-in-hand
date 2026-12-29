@@ -13,7 +13,13 @@ leave_wifi() {
 joined() { nmcli -g GENERAL.STATE connection show "$NET" 2> /dev/null | grep -qx activated; }
 
 join_wifi() {
-  local i
+  local i net
+  # used from another computer over the same WiFi (SSH, VNC): the connection would end with the change of network
+  net=$(ip -br addr 2> /dev/null | awk -v ip="$(cut -d' ' -f3 <<< "$SSH_CONNECTION")" 'ip && index($0, " " ip "/") {print $1}')
+  if [ -n "$net" ] && [ -d "/sys/class/net/$net/wireless" ]; then
+    echo "!! Bạn đang điều khiển máy này từ xa qua WiFi: đổi sang WiFi \"$NET\" thì mất kết nối. Cắm dây LAN hoặc cắm màn hình rồi chạy lại."
+    exit 1
+  fi
   nmcli radio wifi on 2> /dev/null
   for ((i = 0; i < 6; i++)); do   # each scan takes some seconds
     nmcli -g SSID device wifi list --rescan yes 2> /dev/null | grep -qxF "$NET" && break
@@ -21,7 +27,7 @@ join_wifi() {
   done
   if [ $i = 6 ]; then
     echo "!! Không thấy WiFi \"$NET\": ESP32 có điện chưa (củ sạc, pin dự phòng)? Đã nạp firmware mới chưa (./scripts/flash.sh)?"
-    echo "   Muốn chạy bằng dây thì cắm cáp USB của ESP32 vào laptop rồi chạy lại."
+    echo "   Muốn chạy bằng dây thì cắm cáp USB của ESP32 vào máy rồi chạy lại."
     exit 1
   fi
   nmcli connection show "$NET" > /dev/null 2>&1 ||
@@ -36,7 +42,7 @@ join_wifi() {
 }
 
 [ -n "$WIFI" ] || echo "Không thấy cáp USB của ESP32"
-echo "Nối với ESP32 qua WiFi \"$NET\" (lúc này laptop không vào Internet bằng WiFi được)..."
+echo "Nối với ESP32 qua WiFi \"$NET\" (lúc này máy không vào Internet bằng WiFi được)..."
 if ! python3 "$ROOT/tools/wifi_link.py" $PORT 1; then
   # joined, but no answer: do not join again, start.sh in another window may be driving the arm over this WiFi
   joined || join_wifi || {
