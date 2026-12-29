@@ -27,7 +27,7 @@ join_wifi() {
   done
   if [ $i = 6 ]; then
     echo "!! Không thấy WiFi \"$NET\": ESP32 có điện chưa (củ sạc, pin dự phòng)? Đã nạp firmware mới chưa (./scripts/flash.sh)?"
-    echo "   Muốn chạy bằng dây thì cắm cáp USB của ESP32 vào laptop rồi chạy lại."
+    echo "   Muốn chạy bằng dây thì cắm cáp USB của ESP32 vào máy rồi chạy lại."
     exit 1
   fi
   nmcli connection show "$NET" > /dev/null 2>&1 ||
@@ -42,7 +42,7 @@ join_wifi() {
 }
 
 [ -n "$WIFI" ] || echo "Không thấy cáp USB của ESP32"
-echo "Nối với ESP32 qua WiFi \"$NET\" (lúc này laptop không vào Internet bằng WiFi được)..."
+echo "Nối với ESP32 qua WiFi \"$NET\" (lúc này máy không vào Internet bằng WiFi được)..."
 if ! python3 "$ROOT/tools/wifi_link.py" $PORT 1; then
   # joined, but no answer: do not join again, start.sh in another window may be driving the arm over this WiFi
   joined || join_wifi || {
