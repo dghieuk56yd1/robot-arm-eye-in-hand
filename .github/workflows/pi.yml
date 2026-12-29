@@ -19,3 +19,12 @@ jobs:
 
         '
       timeout-minutes: 6
+  again:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: install again
+      run: './ci_tmp/again.sh
+
+        '
