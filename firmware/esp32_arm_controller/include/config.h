@@ -6,10 +6,12 @@ constexpr uint32_t SERIAL_BAUD = 115200;
 constexpr uint32_t CMD_TIMEOUT_MS = 500;   // watchdog: no J for this long -> freeze at current position
 
 // ---------------- WiFi link to PC, for use without the USB cable ----------------
-// The ESP32 opens a network of its own, no router needed. scripts/_port.sh reads name and password from here.
+// No router needed. With a Raspberry Pi the ESP32 joins the network that the Pi opens (scripts/_hotspot.sh); if there
+// is none, it opens one of its own for a laptop to join (scripts/_wifi.sh). The scripts read names and password here.
+constexpr char PI_WIFI_NAME[] = "robot-pi";
 constexpr char WIFI_NAME[] = "robot-arm";
-constexpr char WIFI_PASSWORD[] = "robot-arm-2026";  // 8 characters or more; flash again after a change
-constexpr int WIFI_CHANNEL = 6;                     // 1, 6 or 11: take the one with the fewest other networks
+constexpr char WIFI_PASSWORD[] = "robot-arm-2026";  // of both; 8 characters or more; flash again after a change
+constexpr int WIFI_CHANNEL = 6;                     // of both; 1, 6 or 11: the one with the fewest other networks
 constexpr uint16_t WIFI_PORT = 4210;                // UDP
 
 // ---------------- Servo pulses (straight from the ESP32, no PCA9685) ----------------

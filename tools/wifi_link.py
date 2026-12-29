@@ -63,7 +63,7 @@ def main():
     print(f"ESP32 trả lời qua WiFi: firmware {got['K']}, thường {statistics.median(times):.0f} ms, "
           f"chậm nhất {max(times):.0f} ms, mất {lost}/60 gói")
     if lost > 3 or max(times) > 200:
-        print("!! WiFi yếu hoặc bị nhiễu, tay có thể khựng: để laptop gần tay robot hơn, hoặc đổi WIFI_CHANNEL "
+        print("!! WiFi yếu hoặc bị nhiễu, tay có thể khựng: để laptop (hoặc Pi) gần tay robot hơn, hoặc đổi WIFI_CHANNEL "
               "(1, 6, 11) trong config.h rồi ./scripts/flash.sh")
 
 

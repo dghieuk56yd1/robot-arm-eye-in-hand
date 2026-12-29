@@ -13,7 +13,7 @@
 //               "G,<ms>\n"                             longest wait for a J in the last second (normal: 20)
 //               "B,<reason>\n"                         just booted (esp_reset_reason(): 1 power-on,
 //                                                      3 software, 4 panic, 5-7 watchdog, 9 BROWNOUT)
-// Without the USB cable the same lines go over WiFi, in UDP packets: see "the PC" below.
+// Without the USB cable the same lines go over WiFi, in UDP packets: see "the PC" below ("PC" is also the Pi).
 // Boot pose: the last pose is kept in flash (NVS). Opening the serial port resets the ESP32;
 // without this, every reset made the servos jump to the zero pose at full speed.
 #include <Arduino.h>
@@ -25,7 +25,7 @@
 #include "config.h"
 #include "motion.h"
 
-constexpr int VERSION = 5;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
+constexpr int VERSION = 6;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
 
 static mcpwm_cmpr_handle_t pulse_len[NUM_JOINTS];
 static mcpwm_gen_handle_t pulse_out[NUM_JOINTS];
@@ -135,13 +135,19 @@ static void write_servo(int i, float deg) {
 // ---------------- the PC: over USB, or over WiFi with the same lines in UDP packets ----------------
 // UDP, not TCP: a lost J does not matter, the next one comes 20 ms later. TCP would hold that one back until the
 // lost one has been sent again.
-constexpr uint32_t WIFI_AFTER_MS = 4000;  // no command over USB for so long (also after the start): open the network
+constexpr uint32_t WIFI_AFTER_MS = 4000;  // no command over USB for so long (also after the start): use the WiFi
+constexpr uint32_t PI_LOOK_MS = 3000;     // on our own network without a PC: look this often for the Pi's network
+constexpr uint32_t PI_GONE_MS = 8000;     // the Pi's network is away for so long: open our own
+constexpr uint32_t PI_REFUSED_MS = 30000; // could not join it (other password?): leave it alone for so long
 constexpr uint32_t PC_GONE_MS = 1000;     // a PC that is silent for so long has gone: another one may take over
 constexpr size_t LINE_SIZE = 128;
 struct Link { char line[LINE_SIZE]; size_t len; uint32_t last_ms; };  // last_ms: of the last command that came this way
 static Link usb, wifi;
 RTC_NOINIT_ATTR static uint32_t rtc_wifi;  // RTC_MAGIC: the last command came over WiFi
-static bool wifi_on = false;
+enum class Net { OFF, OWN, OF_PI };
+static Net net = Net::OFF;
+static uint32_t pi_ms = 0;       // last time that we were in the Pi's network, or began to join it
+static uint32_t look_ms = 0;     // next time to look for it
 static WiFiUDP udp;
 static IPAddress pc_ip;
 static uint16_t pc_port = 0;  // 0 = no PC on the WiFi side
@@ -288,17 +294,60 @@ static void usb_update() {
   while (Serial.available()) take(usb, (char)Serial.read());
 }
 
-static void wifi_begin() {  // takes up to 1 s, the servos hold still meanwhile
+// Each of these three takes up to 1 s, the servos hold still meanwhile: only while no PC is there.
+static bool pi_near() {
+  const int found = WiFi.scanNetworks(false, false, false, 150, WIFI_CHANNEL, PI_WIFI_NAME);
+  WiFi.scanDelete();
+  look_ms = millis() + PI_LOOK_MS;
+  return found > 0;
+}
+
+static void net_begin(bool ok, Net which) {
+  udp.stop();
+  net = ok && udp.begin(WIFI_PORT) ? which : Net::OFF;
+  WiFi.setTxPower(WIFI_POWER_11dBm);              // enough within a room, and the ESP32 draws less current
+  if (net == Net::OFF) usb.last_ms = millis();    // try again after WIFI_AFTER_MS
+}
+
+static void join_pi() {  // goes on in the background, see wifi_update(). Our address is the same as in our own network
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // or packets wait up to 0.3 s for us
+  WiFi.setAutoReconnect(true);
+  const bool ok = WiFi.config(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 2), IPAddress(255, 255, 255, 0));
+  if (ok) WiFi.begin(PI_WIFI_NAME, WIFI_PASSWORD, WIFI_CHANNEL);
+  pi_ms = millis();
+  net_begin(ok, Net::OF_PI);
+}
+
+static void open_own() {
+  WiFi.setAutoReconnect(false);
+  WiFi.mode(WIFI_AP);
+  net_begin(WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, WIFI_CHANNEL), Net::OWN);
+}
+
+static void wifi_begin() {
   WiFi.persistent(false);
-  wifi_on = WiFi.softAP(WIFI_NAME, WIFI_PASSWORD, WIFI_CHANNEL) && udp.begin(WIFI_PORT);
-  WiFi.setTxPower(WIFI_POWER_11dBm);     // enough within a room, and the ESP32 draws less current
-  if (!wifi_on) usb.last_ms = millis();  // try again after WIFI_AFTER_MS
+  if (pi_near()) join_pi(); else open_own();
 }
 
 static void wifi_update() {
-  if (!wifi_on) {
-    if (millis() - usb.last_ms > WIFI_AFTER_MS) wifi_begin();
+  const bool usb_quiet = millis() - usb.last_ms > WIFI_AFTER_MS;
+  if (net == Net::OFF) {
+    if (usb_quiet) wifi_begin();
     return;
+  }
+  if (net == Net::OF_PI) {
+    static bool joined = false;
+    if (WiFi.status() == WL_CONNECTED) {
+      joined = true;
+      pi_ms = millis();
+    } else if (usb_quiet && millis() - pi_ms > PI_GONE_MS) {
+      open_own();
+      look_ms = millis() + (joined ? PI_LOOK_MS : PI_REFUSED_MS);
+      joined = false;
+    }
+  } else if (usb_quiet && pc_port == 0 && (int32_t)(millis() - look_ms) >= 0 && pi_near()) {
+    join_pi();
   }
   if (millis() - wifi.last_ms > PC_GONE_MS) pc_port = 0;
   while (udp.parsePacket() > 0) {

@@ -27,6 +27,7 @@ join_wifi() {
   done
   if [ $i = 6 ]; then
     echo "!! Không thấy WiFi \"$NET\": ESP32 có điện chưa (củ sạc, pin dự phòng)? Đã nạp firmware mới chưa (./scripts/flash.sh)?"
+    echo "   Raspberry Pi đang phát WiFi thì ESP32 vào Pi: tắt Pi, đợi 15 giây rồi chạy lại."
     echo "   Muốn chạy bằng dây thì cắm cáp USB của ESP32 vào máy rồi chạy lại."
     exit 1
   fi

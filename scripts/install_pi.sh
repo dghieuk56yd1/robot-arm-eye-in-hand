@@ -12,7 +12,7 @@ ROBOT_ROS="${ROBOT_ROS:-$HOME/robot-ros}"
 
 echo "=== 1/5 Công cụ hệ thống ==="
 sudo apt-get update
-sudo apt-get install -y curl ca-certificates git v4l-utils psmisc network-manager
+sudo apt-get install -y curl ca-certificates git v4l-utils psmisc network-manager dnsmasq-base nftables
 
 echo "=== 2/5 ROS 2 Humble, MoveIt, YOLO (tải khoảng 1 GB) ==="
 mkdir -p "$ROBOT_ROS"
@@ -39,7 +39,7 @@ echo "=== 4/5 Chuyển model nhận dạng sang dạng chạy nhanh trên Pi ===
 echo "=== 5/5 Quyền camera, cổng USB, WiFi ==="
 for g in dialout video netdev; do getent group $g > /dev/null && sudo usermod -aG $g "$USER"; done
 if dpkg -s brltty 2>/dev/null | grep -q "^Status: install ok installed"; then sudo apt-get remove -y brltty; fi
-# start.sh changes the WiFi by itself: without a password, also when the Pi is used from another computer
+# start.sh opens the WiFi for the ESP32 by itself: without a password, also when the Pi is used from another computer
 if [ -d /etc/polkit-1/rules.d ] || sudo test -d /etc/polkit-1/rules.d; then
   sudo tee /etc/polkit-1/rules.d/50-robot-arm.rules > /dev/null << 'RULE'
 polkit.addRule(function(action, subject) {

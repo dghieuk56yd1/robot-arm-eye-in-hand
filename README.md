@@ -180,7 +180,9 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | Hiện tượng | Cách xử lý |
 |---|---|
 | `no ESP32 serial port found` (khi nạp firmware), hoặc cắm dây mà vẫn báo `Không thấy cáp USB của ESP32` | kiểm tra cáp USB (có loại cáp chỉ để sạc). Ubuntu 22.04 đôi khi chiếm cổng CH340: `sudo apt remove brltty` rồi cắm lại |
-| `Không thấy WiFi "robot-arm"` | ESP32 chưa có điện (pin dự phòng có loại tự ngắt, nên dùng củ sạc), hoặc đang chạy firmware cũ: cắm dây, chạy `./scripts/flash.sh` |
+| `Không thấy WiFi "robot-arm"` | ESP32 chưa có điện (pin dự phòng có loại tự ngắt, nên dùng củ sạc), hoặc đang chạy firmware cũ: cắm dây, chạy `./scripts/flash.sh`. Raspberry Pi đang phát `robot-pi` thì ESP32 vào Pi, không phát `robot-arm`: tắt Pi rồi đợi 15 giây |
+| `Pi không phát được WiFi "robot-pi"` | chưa chọn quốc gia cho WiFi: `sudo raspi-config` → Localisation Options → WLAN Country → VN, khởi động lại Pi |
+| `ESP32 chưa vào WiFi "robot-pi"` | ESP32 chưa có điện, chưa nạp firmware 6 (cắm vào laptop, `./scripts/flash.sh`), hoặc `WIFI_PASSWORD` trong `config.h` của Pi khác với bản đã nạp |
 | `Chưa tự vào được WiFi "robot-arm"` | bấm biểu tượng WiFi của Ubuntu, chọn `robot-arm`, nhập mật khẩu, rồi chạy lại `start.sh` |
 | `Weak or busy WiFi` | WiFi yếu hoặc nhiều mạng xung quanh: để laptop gần tay hơn, đổi `WIFI_CHANNEL` (1, 6 hoặc 11) trong `config.h` rồi nạp lại. Không hết thì chạy bằng dây |
 | `Permission denied` ở cổng USB | khởi động lại máy sau khi chạy `install.sh` |
@@ -207,7 +209,7 @@ Log từng phần nằm trong thư mục `logs/`.
 
 ## 7. Chạy bằng Raspberry Pi 5 (thay laptop)
 
-Pi chạy hết: nhận dạng, AI, ROS 2, MoveIt. ESP32 nối với Pi qua WiFi (hoặc cáp USB), camera cổ tay cắm USB vào Pi. Code và menu giống hệt bản laptop.
+Pi chạy hết: nhận dạng, AI, ROS 2, MoveIt. **Pi phát WiFi `robot-pi`, ESP32 tự vào** (hoặc nối bằng cáp USB), camera cổ tay cắm USB vào Pi. Code và menu giống hệt bản laptop.
 
 **Cần:** Raspberry Pi 5 loại 8 GB (4 GB vẫn thử được), **nguồn 27 W (5 V 5 A)**, **quạt tản nhiệt**, thẻ nhớ 32 GB trở lên, màn hình + bàn phím. Pi có nguồn riêng, không lấy điện từ nguồn 5 V của servo.
 
@@ -220,10 +222,17 @@ Pi chạy hết: nhận dạng, AI, ROS 2, MoveIt. ESP32 nối với Pi qua WiFi
    cd robot-arm-eye-in-hand
    ./scripts/install_pi.sh
    ```
-   Script tải khoảng 1 GB, cài ROS 2 Humble vào thư mục riêng `~/robot-ros` (không đụng tới hệ thống của Pi), build và chuyển mô hình nhận dạng sang dạng NCNN cho nhanh. Script cũng cho tài khoản của bạn đổi WiFi của Pi mà không hỏi mật khẩu, để `start.sh` tự vào WiFi của ESP32. Bị ngắt giữa chừng thì chạy lại lệnh cuối. Xong thì **khởi động lại Pi**.
-3. ESP32 phải có firmware 5 trở lên: nạp từ laptop bằng `./scripts/flash.sh`, một lần.
+   Script tải khoảng 1 GB, cài ROS 2 Humble vào thư mục riêng `~/robot-ros` (không đụng tới hệ thống của Pi), build và chuyển mô hình nhận dạng sang dạng NCNN cho nhanh. Script cũng cho tài khoản của bạn đổi WiFi của Pi mà không hỏi mật khẩu, để `start.sh` tự phát WiFi cho ESP32. Bị ngắt giữa chừng thì chạy lại lệnh cuối. Xong thì **khởi động lại Pi**.
+3. ESP32 phải có **firmware 6** trở lên: nạp từ laptop bằng `./scripts/flash.sh`, một lần. Cùng firmware đó vẫn chạy với laptop như cũ.
 
-**Chạy:** cắm camera vào cổng USB màu xanh của Pi, ESP32 cắm củ sạc, đỡ tay, bật nguồn 5 V, rồi `./scripts/start.sh`. Pi tự vào WiFi `robot-arm`; lúc đó muốn có Internet thì cắm dây LAN. Điều khiển Pi từ xa (SSH, VNC) thì phải qua dây LAN, vì WiFi của Pi đang dùng cho ESP32.
+**Chạy:** cắm camera vào cổng USB màu xanh của Pi, ESP32 cắm củ sạc, đỡ tay, bật nguồn 5 V, rồi `./scripts/start.sh`. Pi tự phát WiFi `robot-pi`, ESP32 tự vào sau vài giây; tắt robot thì Pi về WiFi cũ. Lúc Pi đang phát WiFi mà cần Internet thì cắm dây LAN.
+
+**Điều khiển Pi từ laptop, không cần màn hình cho Pi:**
+1. Bật SSH (và VNC nếu muốn thấy cửa sổ camera) trên Pi: `sudo raspi-config` → Interface Options.
+2. Trên Pi: `./scripts/hotspot.sh on`. Từ đó Pi luôn phát `robot-pi`, kể cả sau khi khởi động lại (tắt: `./scripts/hotspot.sh off`).
+3. Laptop vào WiFi `robot-pi`, mật khẩu là `WIFI_PASSWORD` trong `config.h`, rồi `ssh <tên user>@192.168.4.2` (VNC cũng địa chỉ đó).
+
+Đổi tên mạng, mật khẩu, kênh: `config.h` (`PI_WIFI_NAME`, `WIFI_PASSWORD`, `WIFI_CHANNEL`), sửa giống nhau trên laptop và Pi rồi nạp lại từ laptop.
 
 **Khác bản laptop:**
 - Pi không có card đồ hoạ nên nhận dạng ít hình hơn, ước tính 5–8 hình mỗi giây. Gắp vật đứng yên thì đủ (trong mô phỏng 3 hình mỗi giây vẫn gắp được), bám vật cầm trên tay (phím 5) phải đưa chậm. Tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
@@ -243,7 +252,7 @@ Camera ─► arm_vision (YOLOv8 + ByteTrack, hướng vật) ─► arm_ibvs (A
 
 | Thư mục | Nội dung |
 |---|---|
-| `firmware/esp32_arm_controller` | chương trình ESP32: điều khiển servo có giới hạn gia tốc, đọc HC-SR04, tự phát WiFi khi không có dây |
+| `firmware/esp32_arm_controller` | chương trình ESP32: điều khiển servo có giới hạn gia tốc, đọc HC-SR04, khi không có dây thì vào WiFi của Pi, không có Pi thì tự phát WiFi |
 | `ros2_ws/src/arm_description` | mô hình robot (URDF) |
 | `ros2_ws/src/arm_hardware` | kết nối ros2_control với ESP32: gửi góc 50 lần mỗi giây, nhận lại góc đang chạy. Dây (115200 baud) và WiFi (gói UDP, cổng 4210) dùng chung một kiểu lệnh |
 | `ros2_ws/src/arm_moveit_config` | cấu hình MoveIt, MoveIt Servo, RViz |

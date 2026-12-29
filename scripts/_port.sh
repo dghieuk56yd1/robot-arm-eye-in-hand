@@ -3,7 +3,7 @@
 #   WIFI=1 ./scripts/...              WiFi although the cable is plugged in
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -d "${ROBOT_ROS:-$HOME/robot-ros}/envs/robot" ] && source "$ROOT/scripts/_env.sh"   # Raspberry Pi: python3 with all packages
-leave_wifi() { :; }   # _wifi.sh replaces it
+leave_wifi() { :; }   # _wifi.sh and _hotspot.sh replace it
 if [ -z "$PORT" ] && [ -z "$WIFI" ]; then
   # the ttyUSB number changes after a USB reconnect; the by-id name does not
   ids=(/dev/serial/by-id/*)
@@ -18,7 +18,12 @@ if [ -z "$PORT" ] && [ -z "$WIFI" ]; then
     fi
   fi
 fi
-[ -n "$PORT" ] || source "$ROOT/scripts/_wifi.sh"
+if [ -z "$PORT" ] && [ -n "$PI" ]; then   # the Pi opens the WiFi, the ESP32 joins it
+  source "$ROOT/scripts/_hotspot.sh"
+  use_hotspot || exit 1
+elif [ -z "$PORT" ]; then                 # the ESP32 opens the WiFi, the laptop joins it
+  source "$ROOT/scripts/_wifi.sh"
+fi
 echo "ESP32 port: $PORT"
 if [[ "$PORT" == /* ]] && command -v fuser >/dev/null && fuser "$PORT" >/dev/null 2>&1; then
   echo "!! $PORT is already open in another program (start.sh? arm_cli? Serial Monitor?): close it first"; exit 1
