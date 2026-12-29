@@ -56,6 +56,7 @@ https://conda.anaconda.org/conda-forge/linux-aarch64/gettext-1.0-hfb3de9a_1.cond
 https://conda.anaconda.org/conda-forge/linux-aarch64/gettext-tools-1.0-h386774b_1.conda#88656ecce6814d10add98032384f4404
 https://conda.anaconda.org/conda-forge/linux-aarch64/gfortran-15.3.0-hfdd745d_10.conda#8aca2d3c6af18f8a645f2fca7aea2f93
 https://conda.anaconda.org/conda-forge/linux-aarch64/gfortran_impl_linux-aarch64-15.3.0-he1101e8_10.conda#40fdbd422d8d4de78051456dfb0ecb1b
+https://conda.anaconda.org/conda-forge/linux-aarch64/giflib-6.1.3-h29ee22c_2.conda#f1f8146d28d0acb680b68b5a7b95607d
 https://conda.anaconda.org/conda-forge/linux-aarch64/glew-2.3.0-h268617c_1.conda#78b9947bf28ac6c2eaf77a37e79821d3
 https://conda.anaconda.org/conda-forge/linux-aarch64/glib-tools-2.90.3-h43cb0f6_0.conda#81e0cb1103b536ba901207fc24e02f65
 https://conda.anaconda.org/conda-forge/linux-aarch64/glslang-16.7.0-ha162a40_1.conda#a8618a9552b72d97e9d46bbca056f905
@@ -276,6 +277,7 @@ https://conda.anaconda.org/conda-forge/linux-aarch64/tcm-1.6.0-hdaecc9b_0.conda#
 https://conda.anaconda.org/conda-forge/linux-aarch64/tinyxml-2.6.2-h45ce4d5_4.conda#dcbb0c4e1190b0b7de623dccbaca9d18
 https://conda.anaconda.org/conda-forge/linux-aarch64/tinyxml2-11.0.0-hfb11796_1.conda#5a0722ecd38d03dca67e03000ee0e845
 https://conda.anaconda.org/conda-forge/linux-aarch64/tk-8.6.13-noxft_hf03c496_4.conda#ebaded4b4b74c2cc43a754ded4eed76f
+https://conda.anaconda.org/conda-forge/linux-aarch64/torchvision-0.29.2-cpu_py314_h5b960a6_2.conda#0c24477de6bfccd5cfe505498eabf77a
 https://conda.anaconda.org/conda-forge/linux-aarch64/uncrustify-0.84.0-hfb11796_0.conda#d1237181563152594162ea5d8e6d0c4d
 https://conda.anaconda.org/conda-forge/linux-aarch64/urdfdom-6.0.2-h57aec1e_1.conda#e1079e547af8967cc937600833d8910d
 https://conda.anaconda.org/conda-forge/linux-aarch64/urdfdom-py-1.2.1-py314hd3078f1_7.conda#46af73bf64e1df78879da2247c7d0055

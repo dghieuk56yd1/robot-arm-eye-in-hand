@@ -32,8 +32,8 @@ jobs:
       - name: install as a normal user on the system that Raspberry Pi OS is made of
         run: |
           cat > /tmp/in.sh <<'X'
-          set -e
-          apt-get update -q > /dev/null; apt-get install -y -q sudo > /dev/null 2>&1; useradd -m -s /bin/bash pi; echo "pi ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/pi; groupadd -f netdev
+          set -eo pipefail
+          apt-get update -q > /dev/null; apt-get install -y -q sudo > /dev/null 2>&1; useradd -m -s /bin/bash pi; echo "pi ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/pi; groupadd -r netdev
           cp -r /src /home/pi/robot; chown -R pi /home/pi/robot
           su - pi -c "cd robot && ./scripts/install_pi.sh" 2>&1 | tail -n 60
           id pi; ls -l /etc/polkit-1/rules.d || true

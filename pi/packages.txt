@@ -28,3 +28,4 @@ pytest
 ultralytics
 lap
 pytorch=*=cpu*
+torchvision=*=cpu*
