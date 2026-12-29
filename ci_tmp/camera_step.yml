@@ -1,0 +1,6 @@
+if: always()
+name: camera
+run: 'sudo apt-get install -y -q ffmpeg > /tmp/apt 2>&1; sudo apt-get install -y -q linux-headers-$(uname -r) v4l2loopback-dkms >> /tmp/apt 2>&1 || tail -n 5 /tmp/apt; sudo modprobe v4l2loopback video_nr=10 exclusive_caps=0; sleep 3; sudo chmod a+rw /dev/video10 || true; curl -sSL -o /tmp/p.jpg https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg; ./ci_tmp/cam.sh
+
+  '
+timeout-minutes: 6
