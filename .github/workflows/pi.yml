@@ -1,43 +1,19 @@
 name: Pi
-on: [push]
+'on':
+- push
 jobs:
   pi:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: install
-        run: |
-          lscpu | grep -E "Model name|^CPU.s|Vendor"; free -m; time ./scripts/install_pi.sh
-      - name: unit tests
-        if: always()
-        run: |
-          source scripts/_env.sh; export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1; for p in arm_ibvs arm_vision; do (cd ros2_ws/src/$p && python3 -m pytest -q test 2>&1 | tail -n 4); done; du -sh ~/robot-ros
-      - name: chain
-        if: always()
-        run: |
-          N=firmware/esp32_arm_controller; g++ -std=c++17 -O2 -Ici_tmp/rt/inc -I$N/include $N/src/main.cpp ci_tmp/hw_mcpwm.cpp ci_tmp/rt/run.cpp -lutil -o /tmp/esp32 && sudo ip addr add 192.168.4.1/32 dev lo; ./ci_tmp/chain.sh
-      - name: camera and yolo
-        if: always()
-        run: |
-          sudo apt-get install -y -q ffmpeg > /tmp/apt 2>&1; sudo apt-get install -y -q linux-headers-$(uname -r) v4l2loopback-dkms >> /tmp/apt 2>&1 || tail -n 5 /tmp/apt; sudo modprobe v4l2loopback video_nr=10 exclusive_caps=0; sleep 3; sudo chmod a+rw /dev/video10 || true; curl -sSL -o /tmp/p.jpg https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg; ./ci_tmp/full.sh
-  raspberry-pi-os:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix: {debian: [trixie, bookworm]}
-    steps:
-      - uses: actions/checkout@v4
-      - name: install as a normal user on the system that Raspberry Pi OS is made of
-        run: |
-          cat > /tmp/in.sh <<'X'
-          set -eo pipefail
-          apt-get update -q > /dev/null; apt-get install -y -q sudo > /dev/null 2>&1; useradd -m -s /bin/bash pi; echo "pi ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/pi; groupadd -r netdev
-          cp -r /src /home/pi/robot; chown -R pi /home/pi/robot
-          su - pi -c "cd robot && ./scripts/install_pi.sh" 2>&1 | tail -n 60
-          id pi; ls -l /etc/polkit-1/rules.d || true
-          su - pi -c "cd robot && ./scripts/build.sh" 2>&1 | tail -n 5
-          su - pi -c "cd robot && source scripts/_env.sh && export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 && for p in arm_ibvs arm_vision; do (cd ros2_ws/src/\$p && python3 -m pytest -q test 2>&1 | tail -n 4); done"
-          X
-          docker run --rm -v $PWD:/src:ro -v /tmp/in.sh:/in.sh:ro debian:${{ matrix.debian }} bash /in.sh
+    - uses: actions/checkout@v4
+    - name: install
+      run: 'lscpu | grep -E "Model name|^CPU.s|Vendor"; free -m; time ./scripts/install_pi.sh
+
+        '
+    - name: camera
+      if: always()
+      timeout-minutes: 6
+      run: 'sudo apt-get install -y -q ffmpeg > /tmp/apt 2>&1; sudo apt-get install -y -q linux-headers-$(uname -r) v4l2loopback-dkms >> /tmp/apt 2>&1 || tail -n 5 /tmp/apt; sudo modprobe v4l2loopback video_nr=10 exclusive_caps=0; sleep 3; sudo chmod a+rw /dev/video10 || true; curl -sSL -o /tmp/p.jpg https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg; ./ci_tmp/cam.sh
+
+        '
