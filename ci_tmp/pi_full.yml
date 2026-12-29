@@ -1,0 +1,39 @@
+name: Pi
+'on':
+- push
+jobs:
+  pi:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - name: install
+      run: 'lscpu | grep -E "Model name|^CPU.s|Vendor"; free -m; time ./scripts/install_pi.sh
+
+        '
+    - if: always()
+      name: camera
+      run: 'N=firmware/esp32_arm_controller; g++ -std=c++17 -O2 -Ici_tmp/rt/inc -I$N/include $N/src/main.cpp ci_tmp/hw_mcpwm.cpp ci_tmp/rt/run.cpp -lutil -o /tmp/esp32 && sudo ip addr add 192.168.4.1/32 dev lo
+
+        sudo apt-get install -y -q ffmpeg xvfb imagemagick > /tmp/apt 2>&1; sudo apt-get install -y -q linux-headers-$(uname -r) v4l2loopback-dkms >> /tmp/apt 2>&1 || tail -n 5 /tmp/apt; sudo modprobe v4l2loopback video_nr=10 exclusive_caps=0 max_buffers=8; sleep 3; sudo chmod a+rw /dev/video10 || true; curl -sSL -o /tmp/p.jpg https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg; ./ci_tmp/full.sh
+
+        '
+      timeout-minutes: 6
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: screen
+        path: /tmp/screen.png
+  again:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: interrupted, then again, then once more
+      run: '(timeout 40 ./scripts/install_pi.sh > /tmp/a 2>&1; echo "interrupted: $?"; tail -n 2 /tmp/a | cut -c1-200)
+
+        ./scripts/install_pi.sh > /tmp/b 2>&1; echo "again: $?"; tail -n 3 /tmp/b
+
+        ./scripts/install_pi.sh > /tmp/c 2>&1; echo "once more: $?"; tail -n 3 /tmp/c; grep -c "converting it" /tmp/b /tmp/c
+
+        '
