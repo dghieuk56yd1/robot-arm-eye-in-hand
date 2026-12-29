@@ -189,6 +189,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `wrist camera not found` | cắm lại camera. Dùng camera khác: `VIDEO=/dev/video2 ./scripts/start.sh` |
 | `No data from the ESP32` | **Dây:** cáp USB của ESP32 lỏng hoặc bị rút ra: tắt `start.sh`, cắm lại cáp rồi chạy lại. **WiFi:** ESP32 mất điện hoặc laptop ở xa, có lại thì tay tự chạy tiếp (`The ESP32 is back`). Tự mất dù không ai chạm vào: chạy `./scripts/test_power.sh` để đo nguồn |
 | `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo. Chạy bằng WiFi thì cho ESP32 lấy điện từ củ sạc |
+| Bật nguồn 5 V thì kẹp đóng mạnh | cắm điện cho ESP32 thì kẹp tự mở (firmware 7). Nhưng ESP32 vẫn có điện từ trước và lần cuối kẹp đang đóng thì nó giữ góc đó: rút cáp USB của ESP32 cắm lại, rồi mới bật nguồn 5 V |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |

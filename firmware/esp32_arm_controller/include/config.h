@@ -31,6 +31,7 @@ constexpr float US_MIN_RANGE_M = 0.02f;
 // Order MUST match the ros2_control joint order in arm.ros2_control.xacro:
 // joint1 base_yaw, joint2 shoulder, joint3 elbow, joint4 wrist_roll, joint5 wrist_pitch, gripper_joint
 constexpr int NUM_JOINTS = 6;
+constexpr int GRIPPER = 5;
 
 struct ServoCal {
   uint8_t pin;          // ESP32 GPIO (PWM-capable output; avoid 0,2,12,15,34-39,6-11)

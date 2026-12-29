@@ -25,7 +25,7 @@
 #include "config.h"
 #include "motion.h"
 
-constexpr int VERSION = 6;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
+constexpr int VERSION = 7;  // +1 with every change: tools/test_servo.py tells if the ESP32 still runs an old one
 
 static mcpwm_cmpr_handle_t pulse_len[NUM_JOINTS];
 static mcpwm_gen_handle_t pulse_out[NUM_JOINTS];
@@ -429,6 +429,9 @@ void setup() {
     float d = (have && !isnan(boot[i])) ? clampf(boot[i], SERVOS[i].min_deg, SERVOS[i].max_deg) : zero;
     target_deg[i] = current_deg[i] = saved_deg[i] = d;
   }
+  // Power has just been switched on: open the gripper, or it would snap shut if it was closed at the end. After a
+  // brownout or a crash it stays as it was, there may be an object in it.
+  if (esp_reset_reason() == ESP_RST_POWERON) target_deg[GRIPPER] = current_deg[GRIPPER] = rad_to_servo_deg(GRIPPER, 0.0f);
   pulses_begin();
   for (int i = 0; i < NUM_JOINTS; ++i) {
     write_servo(i, current_deg[i]);
