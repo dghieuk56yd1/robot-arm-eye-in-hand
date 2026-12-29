@@ -172,6 +172,7 @@ def main():
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--data", default="dataset")
     ap.add_argument("--model", default="yolov8s.pt")
+    ap.add_argument("--out", default="arm_objects.pt")
     a = ap.parse_args()
     root = os.path.abspath(a.data)
     folder = os.path.join(root, "images")
@@ -207,7 +208,7 @@ def main():
                 workers=2, degrees=180, flipud=0.5, copy_paste=0.5, copy_paste_mode="mixup",
                 project=os.path.abspath("runs"), name="arm")
     result = {}
-    for label, m in (("YOLOv8s gốc", a.model), ("model đang dùng", "arm_objects.pt"),
+    for label, m in ((f"{a.model[:-3]} gốc", a.model), ("model đang dùng", a.out),
                      ("model mới", str(model.trainer.best)), ("model mới", str(model.trainer.last))):
         if os.path.exists(m):
             count, wrong = score(YOLO(m), files["val"])
@@ -224,11 +225,12 @@ def main():
     if points < max(r[0] for r in result.values()):
         print(f"\n!! Model mới kém hơn nên KHÔNG dùng, giữ model cũ. File: {best}")
         return
-    if os.path.exists("arm_objects.pt"):
-        shutil.copy("arm_objects.pt", "arm_objects_old.pt")
-    shutil.copy(best, "arm_objects.pt")
-    shutil.rmtree("arm_objects_openvino_model", ignore_errors=True)   # made from an older model
-    print(f"\nĐã lưu arm_objects.pt, start.sh sẽ tự dùng. Biểu đồ: {os.path.dirname(os.path.dirname(best))}")
+    name = a.out[:-3]
+    if os.path.exists(a.out):
+        shutil.copy(a.out, name + "_old.pt")
+    shutil.copy(best, a.out)
+    shutil.rmtree(name + "_openvino_model", ignore_errors=True)   # made from an older model
+    print(f"\nĐã lưu {a.out}, start.sh sẽ tự dùng. Biểu đồ: {os.path.dirname(os.path.dirname(best))}")
 
 
 if __name__ == "__main__":

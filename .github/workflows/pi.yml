@@ -1,0 +1,23 @@
+name: Pi
+on: [push]
+jobs:
+  pi:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: install
+        run: |
+          lscpu | grep -E "Model name|^CPU.s|Vendor"; free -m; time ./scripts/install_pi.sh
+      - name: unit tests
+        if: always()
+        run: |
+          source scripts/_env.sh; export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1; for p in arm_ibvs arm_vision; do (cd ros2_ws/src/$p && python3 -m pytest -q test 2>&1 | tail -n 4); done; du -sh ~/robot-ros
+      - name: chain
+        if: always()
+        run: |
+          N=firmware/esp32_arm_controller; g++ -std=c++17 -O2 -Ici_tmp/rt/inc -I$N/include $N/src/main.cpp ci_tmp/hw_mcpwm.cpp ci_tmp/rt/run.cpp -lutil -o /tmp/esp32 && sudo ip addr add 192.168.4.1/32 dev lo; ./ci_tmp/chain.sh
+      - name: camera and yolo
+        if: always()
+        run: |
+          sudo apt-get install -y -q linux-modules-extra-$(uname -r) v4l2loopback-dkms ffmpeg > /tmp/apt 2>&1 || tail -n 5 /tmp/apt; sudo modprobe v4l2loopback video_nr=10 exclusive_caps=0 && sudo chmod a+rw /dev/video10; curl -sSL -o /tmp/p.jpg https://raw.githubusercontent.com/ultralytics/ultralytics/main/ultralytics/assets/bus.jpg; ./ci_tmp/full.sh

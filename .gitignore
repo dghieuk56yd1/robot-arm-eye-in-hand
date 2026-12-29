@@ -7,8 +7,10 @@ __pycache__/
 .pytest_cache/
 *.pt
 !arm_objects.pt
+!arm_objects_pi.pt
 dataset/
 runs/
 logs/
 *.pt.tmp
 *_openvino_model/
+*_ncnn_model/

@@ -13,7 +13,13 @@ leave_wifi() {
 joined() { nmcli -g GENERAL.STATE connection show "$NET" 2> /dev/null | grep -qx activated; }
 
 join_wifi() {
-  local i
+  local i net
+  # used from another computer over the same WiFi (SSH, VNC): the connection would end with the change of network
+  net=$(ip -br addr 2> /dev/null | awk -v ip="$(cut -d' ' -f3 <<< "$SSH_CONNECTION")" 'ip && index($0, " " ip "/") {print $1}')
+  if [ -n "$net" ] && [ -d "/sys/class/net/$net/wireless" ]; then
+    echo "!! Bạn đang điều khiển máy này từ xa qua WiFi: đổi sang WiFi \"$NET\" thì mất kết nối. Cắm dây LAN hoặc cắm màn hình rồi chạy lại."
+    exit 1
+  fi
   nmcli radio wifi on 2> /dev/null
   for ((i = 0; i < 6; i++)); do   # each scan takes some seconds
     nmcli -g SSID device wifi list --rescan yes 2> /dev/null | grep -qxF "$NET" && break

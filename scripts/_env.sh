@@ -1,6 +1,14 @@
 # shared: source ROS 2 + this workspace
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source /opt/ros/humble/setup.bash
+if [ -d "${ROBOT_ROS:-$HOME/robot-ros}/envs/robot" ] && [ ! -d /opt/ros/humble ]; then   # Raspberry Pi (install_pi.sh)
+  export PI=1 MAMBA_ROOT_PREFIX="${ROBOT_ROS:-$HOME/robot-ros}" MAMBA_EXE="${ROBOT_ROS:-$HOME/robot-ros}/micromamba"
+  if [ "$CONDA_PREFIX" != "$MAMBA_ROOT_PREFIX/envs/robot" ]; then
+    eval "$("$MAMBA_EXE" shell hook -s bash)"; micromamba activate robot
+  fi
+  export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
+else
+  source /opt/ros/humble/setup.bash
+fi
 if [ -f "$REPO/ros2_ws/install/setup.bash" ]; then source "$REPO/ros2_ws/install/setup.bash"; fi
 # Camera images (~900 KB/frame) lag badly on the default FastDDS (large messages get fragmented
 # and dropped). CycloneDDS handles them fine. All scripts use the same middleware.

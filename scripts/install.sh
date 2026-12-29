@@ -2,6 +2,7 @@
 # Cài mọi thứ cho một máy Ubuntu 22.04 mới (chạy 1 lần):   ./scripts/install.sh
 set -e
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ "$(uname -m)" = aarch64 ] && [ -z "$(command -v ubuntu-drivers)" ] && exec "$REPO/scripts/install_pi.sh"
 . /etc/os-release
 if [ "$VERSION_ID" != "22.04" ]; then echo "!! Cần Ubuntu 22.04 (máy này: $PRETTY_NAME)"; exit 1; fi
 if [ "$(id -u)" = 0 ]; then echo "!! Đừng chạy bằng sudo/root, script tự hỏi mật khẩu khi cần"; exit 1; fi
