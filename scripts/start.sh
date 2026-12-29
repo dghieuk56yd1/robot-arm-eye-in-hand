@@ -59,10 +59,13 @@ ibvs() {  # chạy ở cửa sổ này; Ctrl+C dừng gắp và quay lại menu
   ./scripts/ibvs.sh 2>&1 | tee -i logs/ibvs.log   # -i: Ctrl+C không tắt tee, để còn thấy dòng KẾT LUẬN
   trap 'exit 130' INT
 }
-home() {
+home() {   # home = search_pose trong ibvs.yaml, chỗ tay đứng tìm vật
+  local pose
+  pose=$(sed -n 's/^ *search_pose: *\(\[[^]]*\]\).*/\1/p' ros2_ws/src/arm_ibvs/config/ibvs.yaml)
+  [ -n "$pose" ] || { echo "!! Không đọc được search_pose trong ros2_ws/src/arm_ibvs/config/ibvs.yaml"; return 1; }
   ( source scripts/_env.sh
     ros2 topic pub --once /arm_controller/joint_trajectory trajectory_msgs/msg/JointTrajectory \
-      "{joint_names: [joint1, joint2, joint3, joint4, joint5], points: [{positions: [0,0,0,0,0], velocities: [0,0,0,0,0], time_from_start: {sec: 6}}]}" ) > /dev/null 2>&1
+      "{joint_names: [joint1, joint2, joint3, joint4, joint5], points: [{positions: $pose, velocities: [0,0,0,0,0], time_from_start: {sec: 6}}]}" ) > /dev/null 2>&1
   sleep 6.5
 }
 while true; do
@@ -70,7 +73,7 @@ while true; do
   echo "=== Robot sẵn sàng (ESP32 nối bằng $LINK) ==="
   echo "  1  Gắp vật (Ctrl+C để dừng)"
   echo "  2  Chạy thử, kẹp không đóng (Ctrl+C để dừng)"
-  echo "  3  Về tư thế home"
+  echo "  3  Về home (tư thế tìm vật)"
   echo "  4  Về home rồi tắt"
   echo "  5  Bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng)"
   read -r -p "Chọn: " c || exit 0

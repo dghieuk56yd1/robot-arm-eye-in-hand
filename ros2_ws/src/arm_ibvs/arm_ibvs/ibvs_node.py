@@ -128,6 +128,7 @@ class IbvsNode(Node):
         d("pose_tol", 0.03)
         d("search_pose", [0.0, 0.0, 1.38, 0.0, 1.45])
         d("place_pose", [-1.339, 0.639, 0.827, 0.0, 1.346])
+        d("sweep", False)                      # nothing seen at the search pose: turn the base to and fro, or wait
         d("sweep_amplitude", 1.2)
         d("sweep_speed", 0.3)
         d("gripper_open", 0.0)
@@ -766,6 +767,8 @@ class IbvsNode(Node):
                 self.hold()
                 self.set_state(S.FOLLOW if self.follow else S.ALIGN)
                 return
+            if not self.g("sweep"):
+                return                             # wait at the search pose until an object lies in the picture
             hurry = 2.0 if self.follow else 1.0    # a hand does not wait
             if self.target is not None and not self.sweeps and t_in < self.g("look_time") / hurry:
                 return                             # YOLO often finds it again in a moment
@@ -798,8 +801,8 @@ class IbvsNode(Node):
                     self.start_reach(dist)
                 elif self.target is None or self.now() - self.target_t > self.g("lost_hold"):
                     # go back up to the search pose first (no sweeping from down near the table),
-                    # but keep looking where it was
-                    if self.target is not None:
+                    # with sweep: facing where it was
+                    if self.target is not None and self.g("sweep"):
                         x, y = self.track.at(self.now())
                         self.look = self.base_angle(math.atan2(y, x))
                         self.sweep_side = 1.0 if x * self.track.vel[1] > y * self.track.vel[0] else -1.0

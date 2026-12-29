@@ -10,4 +10,4 @@ if ! python3 -c "import platformio" 2>/dev/null; then
 fi
 read -r -p "Đỡ tay robot, tắt nguồn 5 V, giữ cáp USB. Xong thì bấm Enter: "
 "${PIO[@]}" run -d "$REPO/firmware/esp32_arm_controller" -e esp32dev -t upload --upload-port "$PORT" &&
-  echo "Nạp xong. Dựng tay thẳng đứng, đỡ tay rồi bật lại nguồn 5 V."
+  echo "Nạp xong. Đỡ tay rồi bật lại nguồn 5 V: tay chạy về tư thế lần cuối (thường là tư thế tìm vật), kẹp mở."

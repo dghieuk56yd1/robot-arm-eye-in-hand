@@ -65,8 +65,8 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 |---|---|
 | 1 | gắp vật, lặp lại liên tục (Ctrl+C để dừng) |
 | 2 | chạy thử, kẹp không đóng |
-| 3 | về tư thế home |
-| 4 | về home rồi tắt |
+| 3 | về home, cũng là tư thế tìm vật (`search_pose` trong `ibvs.yaml`) |
+| 4 | về home rồi tắt. Tay vẫn vươn ra trước: đỡ tay rồi mới tắt nguồn 5 V |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
 
 **Nối ESP32 bằng dây hay WiFi:** `start.sh` tự chọn, menu và cách gắp y hệt nhau.
@@ -100,7 +100,7 @@ Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
 Phím 5 để xem riêng phần bám:
 1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
 2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
-3. Mất vật quá 1,5 giây thì tay về tư thế tìm, nhìn về phía vật vừa đi, rồi đế quay qua lại để tìm: lúc đầu hẹp, sau rộng dần.
+3. Mất vật quá 1,5 giây thì tay về tư thế ban đầu của phím 5 (`follow_pose`), đứng yên chờ tới khi thấy lại vật.
 
 Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Bám kịp vật nhanh tới đâu là do đế: quay được 45°/giây thì theo được khoảng 15 cm/giây, chỉ quay được 18°/giây thì khoảng 7 cm/giây. Đo đế bằng `./scripts/test_base.sh`. Nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
 
@@ -191,7 +191,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo. Chạy bằng WiFi thì cho ESP32 lấy điện từ củ sạc |
 | Bật nguồn 5 V thì kẹp đóng mạnh | cắm điện cho ESP32 thì kẹp tự mở (firmware 7). Nhưng ESP32 vẫn có điện từ trước và lần cuối kẹp đang đóng thì nó giữ góc đó: rút cáp USB của ESP32 cắm lại, rồi mới bật nguồn 5 V |
 | Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
-| Đế quay chậm qua lại, không có khung đỏ | bình thường: đang tìm vật |
+| Tay đứng yên ở tư thế tìm vật, không có khung đỏ | bình thường: đang chờ vật. Đặt vật vào giữa hình camera. Muốn đế tự quay qua lại để tìm thì đặt `sweep: true` trong `ibvs.yaml` |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (firmware ESP32 cũ, sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo đế yếu, bị kẹt hay sụt áp và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
 | Đế lắc nhanh dù vật đứng yên | chạy `SPEED=0.6 ./scripts/start.sh`; siết vít giữa horn servo đế, cố định đế xuống bàn |

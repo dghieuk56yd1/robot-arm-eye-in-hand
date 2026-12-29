@@ -59,6 +59,8 @@ ibvs_node:
     target_timeout: 0.7
     lost_hold: 2.0                 # wait still this long for a lost target,
     look_time: 3.0                 # then this long at the search pose facing its place, before the base sweeps
+    sweep: false                   # false = look for objects from search_pose only, the base stands still. true = nothing
+                                   # there: turn the base to and fro (sweep_amplitude, sweep_speed below)
     limit_margin: 0.08             # rad: joint near a limit stops pushing into it (else Servo halts the arm)
     blind_finish: 0.04             # lost within 4 cm of pre-grasp depth -> finish with the blind reach
 
