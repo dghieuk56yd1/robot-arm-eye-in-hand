@@ -74,8 +74,8 @@ ibvs_node:
     goto_max_vel: 0.5              # rad/s peak, search/place moves (smooth start and stop)
     goto_max_acc: 0.8              # rad/s^2 peak, lower = softer
     pose_tol: 0.03
-    # the one before, recorded with arm_teleop 2026-12-23, camera looks down at the table: [0.0, 0.0, 1.38, 0.0, 1.45]
-    search_pose: [0.0, 0.0, 1.38, 0.0, 0.0]   # [J1..J5]; J5 at 0 since 2026-12-30
+    # J5 must stay near 1.45: only then the camera looks down at the table (with 0 it looks into the room, keys 1 and 2 wait)
+    search_pose: [0.0, 0.0, 1.38, 0.0, 1.45]   # [J1..J5]; recorded with arm_teleop 2026-12-23
     home_pose: [-0.184, 1.396, 0.873, 0.0, 0.0]   # keys 3 and 4 of start.sh; recorded with arm_teleop 2026-12-30
     place_pose: [-1.339, 0.639, 0.827, 0.0, 1.346]   # recorded with arm_teleop 2026-12-21
     sweep_amplitude: 0.8           # rad, widest base sweep while searching (starts with 0.3)

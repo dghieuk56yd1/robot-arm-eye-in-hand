@@ -340,6 +340,8 @@ class IbvsNode(Node):
         z = (self.obj("height", "object_height") - cam[2, 3]) / ray[2] if ray[2] < -1e-3 else math.inf
         z = min(z, hand)                           # on the table, or nearer in a hand
         if not 0.02 < z < 1.0:
+            self.get_logger().warn(f"Thấy '{self.cls}' nhưng nó không nằm trên bàn. Camera có đang nhìn xuống bàn không? "
+                                   "Nếu không: xem lại J5 của search_pose trong ibvs.yaml", throttle_duration_sec=3.0)
             return False
         place = cam[:3, 3] + z * ray
         self.held_z, place = float(place[2]), place[:2]
