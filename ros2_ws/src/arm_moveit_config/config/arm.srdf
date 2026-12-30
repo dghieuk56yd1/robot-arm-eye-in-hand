@@ -15,7 +15,7 @@
     <joint name="joint5" value="0"/>
   </group_state>
   <!-- keep J3/J5 >= 0.05 rad inside their limits, or MoveIt Servo halts (joint_limit_margin);
-       2026-12-30, same as search_pose in ibvs.yaml: camera ~18 cm above the table, sees x ~ 22-32 cm -->
+       2026-12-30, only for RViz (the robot uses search_pose in ibvs.yaml): camera ~18 cm above the table, sees x ~ 22-32 cm -->
   <group_state name="search" group="arm">
     <joint name="joint1" value="0"/>
     <joint name="joint2" value="0.541"/>
