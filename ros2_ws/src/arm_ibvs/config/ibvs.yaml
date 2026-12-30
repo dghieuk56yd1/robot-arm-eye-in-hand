@@ -74,7 +74,7 @@ ibvs_node:
     goto_max_vel: 0.5              # rad/s peak, search/place moves (smooth start and stop)
     goto_max_acc: 0.8              # rad/s^2 peak, lower = softer
     pose_tol: 0.03
-    search_pose: [0.0, 0.0, 1.38, 0.0, 1.45]   # [J1..J5]; recorded with arm_teleop 2026-12-23
+    search_pose: [0.0, 0.541, 0.960, 0.0, 1.466]   # [J1..J5]; upper arm leans 31 deg forward (servo 2 at 70 deg) 2026-12-30
     place_pose: [-1.339, 0.639, 0.827, 0.0, 1.346]   # recorded with arm_teleop 2026-12-21
     sweep_amplitude: 0.8           # rad, widest base sweep while searching (starts with 0.3)
     sweep_speed: 0.25              # rad/s peak while looking for the object

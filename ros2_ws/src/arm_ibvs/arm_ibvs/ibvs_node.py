@@ -126,7 +126,7 @@ class IbvsNode(Node):
         d("lift_distance", 0.08)
         d("lift_speed", 0.05)
         d("pose_tol", 0.03)
-        d("search_pose", [0.0, 0.0, 1.38, 0.0, 1.45])
+        d("search_pose", [0.0, 0.541, 0.960, 0.0, 1.466])
         d("place_pose", [-1.339, 0.639, 0.827, 0.0, 1.346])
         d("sweep", False)                      # nothing seen at the search pose: turn the base to and fro, or wait
         d("sweep_amplitude", 1.2)
