@@ -96,6 +96,14 @@ def ground_axis(cam_t: np.ndarray, x: float, y: float, theta: float, height: flo
     return float(np.arctan2(d[1], d[0]))
 
 
+def turn(a, b) -> np.ndarray:
+    """The smallest rotation (3x3) that turns direction `a` into direction `b` (not opposite to it)."""
+    a, b = np.asarray(a) / np.linalg.norm(a), np.asarray(b) / np.linalg.norm(b)
+    k = np.cross(a, b)
+    k = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    return np.eye(3) + k + k @ k / (1.0 + a @ b)
+
+
 def mean_axis(angles: Sequence[float]) -> Tuple[float, float]:
     """Mean of directions that are equal modulo pi, and their agreement 0..1."""
     z = np.mean(np.exp(2j * np.asarray(angles)))

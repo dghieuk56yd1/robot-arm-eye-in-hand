@@ -8,6 +8,8 @@
 #   calmer aligning / going down / following (default 1 = fastest):  SPEED=0.6 ./scripts/ibvs.sh
 #   never turn the wrist (joint4):  WRIST=0 ./scripts/ibvs.sh
 #   stay down after REACH (10 min, Ctrl+C to end) to look and measure:  HOLD=1 NO_GRIP=1 ./scripts/ibvs.sh
+#   object on the table instead of in the air (camera looks down):  AIR=0 ./scripts/ibvs.sh
+#   object in the air: grasp higher (m; negative = lower):  UP=0.01 ./scripts/ibvs.sh
 #   only follow the object, e.g. held in a hand, never grasp:  FOLLOW=1 ./scripts/ibvs.sh
 #   without the two neural networks (Kalman filter looks ahead, fuzzy rules choose the gain):  AI=0 FOLLOW=1 ./scripts/ibvs.sh
 source "$(dirname "$0")/_env.sh"
@@ -26,6 +28,8 @@ if [ -n "$FOLLOW" ]; then      # the movement is written down, tools/train_predi
   mkdir -p "$REPO/logs"
   extra+=(-p follow:=true -p "track_log:=$REPO/logs/track_$(date +%m%d_%H%M%S).csv")
 fi
+[ "$AIR" = 0 ] && extra+=(-p air:=false)
+[ -n "$UP" ] && extra+=(-p "air_up:=$(num "$UP")")
 [ "$AI" = 0 ] && extra+=(-p predictor:=none -p gain_net:=none)
 [ -n "$HOLD" ] && extra+=(-p gripper_wait:=600.0)
 [ ${#over[@]} -gt 0 ] && extra+=(-p "overrides:=[$(IFS=,; echo "${over[*]}")]")

@@ -54,7 +54,7 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 
 **Mỗi lần dùng:**
 1. **Đỡ tay robot**, bật nguồn 5 V, cắm camera vào laptop, cắm cáp USB của ESP32 vào laptop (dây) hoặc củ sạc (WiFi).
-2. Đặt vật cách tâm đế khoảng **20–28 cm**, phía trước robot.
+2. Chuẩn bị vật: cầm hoặc treo **trên không** trước tay (phím 1, 2, 5), hoặc đặt trên bàn cách tâm đế **20–28 cm** (phím 6).
 3. Chạy:
    ```bash
    ./scripts/start.sh
@@ -63,11 +63,19 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 
 | Phím | Việc |
 |---|---|
-| 1 | gắp vật, lặp lại liên tục (Ctrl+C để dừng) |
-| 2 | chạy thử, kẹp không đóng |
+| 1 | bám theo vật ở trên không trước mặt tay, vật đứng yên thì vươn ra gắp, lặp lại liên tục (Ctrl+C để dừng) |
+| 2 | như phím 1 nhưng kẹp không đóng |
 | 3 | về home (`home_pose` trong `ibvs.yaml`) |
 | 4 | về home rồi tắt. Tay vẫn vươn ra trước: đỡ tay rồi mới tắt nguồn 5 V |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
+| 6 | gắp vật nằm trên bàn, camera nhìn xuống (Ctrl+C để dừng) |
+
+**Gắp trên không (phím 1, 2):**
+- Đưa vật vào giữa hình, tay bám theo. Rồi đưa vật lại gần: cách tâm đế khoảng **22–28 cm**, cao **18–26 cm** so với mặt đế. Xa hơn thì Terminal báo `Vật cách khớp vai ... cm`, tay chỉ bám chứ không vươn ra.
+- Giữ vật đứng yên (xê dịch dưới 2 cm) khoảng 1,5 giây: tay lùi lại, căn vật rồi vươn thẳng 11 cm ra kẹp, kéo về, đem tới chỗ thả (`place_pose`).
+- Chai để **đứng** (kẹp khép từ hai bên). Khoảng cách tính từ kích thước vật trong hình, nên phải thấy trọn vật: treo bằng dây, hoặc cầm bằng đầu ngón tay ở một đầu. Bị che thì tay tưởng vật ở xa hơn và vươn quá tay.
+- Kẹp lệch thì thử `UP=0.01 RIGHT=0.01 ./scripts/ibvs.sh` (m, số âm = xuống, sang trái), đúng rồi thì ghi vào `air_up`, `grasp_right`.
+- Treo dưới drone: tính vị trí theo đế tay nên không cần mặt bàn. Thử với đế kẹp chắc trên giá trước, **chưa bay**. Drone phải giữ yên trong khoảng 2 cm lúc tay vươn ra.
 
 **Nối ESP32 bằng dây hay WiFi:** `start.sh` tự chọn, menu và cách gắp y hệt nhau.
 - **Dây:** cáp USB của ESP32 cắm vào laptop.
@@ -77,13 +85,13 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 - WiFi rớt thì tay đứng yên, có lại thì tự làm tiếp. Để laptop trong cùng phòng, đừng mở danh sách WiFi của Ubuntu lúc tay đang chạy (máy dò mạng làm tay khựng).
 - Mật khẩu đang là `robot-arm-2026`, ai biết cũng điều khiển được tay, nên hãy đổi: `WIFI_PASSWORD` trong `firmware/esp32_arm_controller/include/config.h` (ít nhất 8 ký tự), rồi cắm dây và chạy `./scripts/flash.sh`. Tên mạng và kênh cũng ở đó.
 
-**AI, dùng cho cả phím 1, 2 và 5:**
+**AI, dùng cho phím 1, 2, 5 và 6:**
 - **YOLOv8 + ByteTrack** nhận ra vật và giữ đúng vật đó (khung đỏ trong cửa sổ camera).
-- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`). Lúc tay đang căn để gắp mà vật bị dời thì tay bám sát hơn. Phím 1, 2 căn quá 6 giây chưa xong thì tạm bỏ phần đoán (chữ `AI` đổi thành `Kalman`), để đế yếu không lắc mãi.
+- **Mạng nơ-ron GRU** nhìn vật vừa đi thế nào rồi **đoán toạ độ của nó trong ảnh** một lát sau, để bù độ trễ của camera và servo (vòng vàng có chữ `AI`). Lúc tay đang căn để gắp mà vật bị dời thì tay bám sát hơn. Phím 6 căn quá 6 giây chưa xong thì tạm bỏ phần đoán (chữ `AI` đổi thành `Kalman`), để đế yếu không lắc mãi.
 - **Mạng chọn hệ số điều khiển** (30 lần mỗi giây): tốc độ tay = hệ số × độ lệch. Mạng nhìn vật còn lệch bao xa, chạy nhanh hay chậm, tới gần hay ra xa, hình cũ bao lâu, khung nhận dạng có rung không, rồi chọn hệ số. Nó tự học bằng cách thử hơn một triệu lần trong mô phỏng (học tăng cường), bắt đầu từ bảng luật mờ.
 - Tắt cả hai mạng để so sánh: `AI=0 ./scripts/start.sh`, khi đó chỉ còn bộ lọc Kalman và luật mờ. Dừng bằng Ctrl+C thì hiện hệ số đã chọn, tay cách vật trung bình bao nhiêu cm và số lần giật, so hai lần chạy với nhau.
 
-Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
+Vật đứng yên khoảng 1,5 giây mới gắp.
 
 **Các dấu trong cửa sổ camera** (phần chú thích nằm ngay dưới hình):
 
@@ -91,15 +99,15 @@ Vật đứng yên khoảng 1,5 giây mới hạ xuống gắp.
 |---|---|
 | khung đỏ, `#5 bottle 0.93` | vật tay đang bám: số ByteTrack đặt cho nó, tên, độ tin cậy 93 % |
 | khung xanh lá | vật khác cũng gắp được, đang không bám |
-| dấu + trắng | đích: chỗ tay muốn đưa vật tới. Phím 5 là giữa hình, phím 1 và 2 là chỗ kẹp sẽ hạ xuống |
+| dấu + trắng | đích: chỗ tay muốn đưa vật tới. Phím 5 là giữa hình, phím 1, 2 và 6 là chỗ kẹp sẽ đi tới |
 | đường đỏ mảnh | còn lệch bao nhiêu so với đích |
 | vòng vàng `AI` | chỗ mạng GRU đoán vật sắp tới (khoảng 0,2 giây nữa), tay chạy theo chỗ này. Tay đang quay thì hình cũng trôi, nên vật nằm yên vẫn có vòng lệch khỏi khung |
-| đường xanh dương | hướng chai nằm, để xoay kẹp theo |
+| đường xanh dương | hướng chai nằm, để xoay kẹp theo (phím 6) |
 | dòng dưới cùng | hệ số mạng đang chọn, còn cách đích bao nhiêu cm, vật chạy bao nhiêu cm/giây |
 
 Phím 5 để xem riêng phần bám:
-1. Đặt vật giữa vùng tìm, chọn 5, đợi tay tới tư thế tìm và nhận ra vật.
-2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 21–50 cm, cao tới khoảng 15 cm trên mặt bàn. Ngón tay đừng che quá nửa vật.
+1. Chọn 5, đợi tay tới tư thế tìm (camera nhìn ra trước), đưa vật vào giữa hình.
+2. Cầm vật, di chuyển sang trái, phải, ra, vào, lên, xuống: cách đế khoảng 28–50 cm, cao khoảng 20–40 cm so với mặt đế. Ngón tay đừng che quá nửa vật.
 3. Mất vật quá 1,5 giây thì tay về tư thế ban đầu của phím 5 (`follow_pose`), đứng yên chờ tới khi thấy lại vật.
 
 Khoảng cách tới vật được tính từ **kích thước thật** của nó (`size` trong `objects`). Bám kịp vật nhanh tới đâu là do đế: quay được 45°/giây thì theo được khoảng 15 cm/giây, chỉ quay được 18°/giây thì khoảng 7 cm/giây. Đo đế bằng `./scripts/test_base.sh`. Nếu tay lắc thì chạy `SPEED=0.6 ./scripts/start.sh`.
@@ -123,7 +131,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Muốn đổi | Dòng |
 |---|---|
 | Độ cao vật và góc kẹp từng loại | `objects` |
-| Home (phím 3, 4), tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `home_pose`, `search_pose`, `follow_pose`, `place_pose` |
+| Home (phím 3, 4), tư thế tìm vật (phím 1, 2), tìm vật trên bàn (phím 6), bám theo (phím 5), chỗ thả | `home_pose`, `search_pose`, `table_pose`, `follow_pose`, `place_pose` |
 | Độ cao dừng trên mặt bàn (m) | `min_tool_z` |
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
 | Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), tăng giảm tốc `jog_acc` (nhỏ = êm hơn). Hệ số do mạng chọn (`gain_net`), tắt mạng thì theo bảng luật mờ `speed_rules` |
@@ -136,7 +144,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 3. Chạy lại `./scripts/start.sh`.
 
 **Train nhận dạng bằng ảnh của chính robot** (chai Probi, quả cam, quả bóng nhỏ). Repo đã có sẵn model train rồi, `arm_objects.pt`, chạy được ngay. Robot nhận kém ở cảnh nào thì quay thêm đúng cảnh đó rồi train lại:
-1. Chạy `./scripts/start.sh`, chọn 2, tay tới tư thế tìm thì bấm Ctrl+C: tay đứng yên. Mở cửa sổ khác: `./scripts/label.sh`, gõ tiếng Anh.
+1. Chạy `./scripts/start.sh`, chọn 2 (vật trên không) hoặc 6 (vật trên bàn), tay tới tư thế tìm thì bấm Ctrl+C: tay đứng yên. Mở cửa sổ khác: `./scripts/label.sh`, gõ tiếng Anh.
 2. Để **một** vật trong hình, bấm `v` để quay. Cầm vật đi chậm khoảng 40 giây: gần, xa, sát mép hình, xoay, bị ngón tay che một phần, đặt xuống bàn rồi cầm lên. Bấm `v` để dừng.
 3. Hình đầu tiên hiện ra: kéo chuột khoanh sát vật, bấm 1 (chai), 2 (cam) hoặc 3 (bóng), rồi Enter. Các hình sau máy tự khoanh (SAM 2; máy không có card NVIDIA thì lâu).
 4. Bấm chuột vào hình khoanh sai để bỏ, Enter để sang trang và lưu.

@@ -63,7 +63,7 @@ def test_network_looks_ahead_before_grasping_too():
     from arm_ibvs.ibvs_node import IbvsNode
 
     def weight(waited, follow=False, net=Predictor(NET)):
-        node = SimpleNamespace(follow=follow, track=SimpleNamespace(net=net), moving=lambda: 0.3, state_t=5.0, now=lambda: 5.0 + waited)
+        node = SimpleNamespace(hand=follow, track=SimpleNamespace(net=net), moving=lambda: 0.3, state_t=5.0, now=lambda: 5.0 + waited)
         return IbvsNode.foresight(node)
 
     assert weight(0.0) == weight(6.0) == 1.0       # keys 1 and 2: from the first moment on

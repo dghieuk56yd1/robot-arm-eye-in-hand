@@ -38,7 +38,7 @@ ibvs_node:
     reach: [0.10, 0.42]            # m from the base: anything seen nearer / further is ignored
     still_radius: 0.008            # m: a moving object is only followed. It is grasped once it has stayed
     still_time: 1.5                # within 8 mm of one place for 1.5 s
-    follow_pose: [0.0, -0.2, 1.35, 0.0, 1.4]   # rad J1..J5: search pose for following, camera higher: it sees more
+    follow_pose: [0.0, 0.0, 1.38, 0.0, 0.0]    # rad J1..J5: search pose for following (key 5), camera looks forward
     follow_reach: 0.7              # m from the base: how far away following still looks at an object in a hand
     follow_lost: 1.5               # s: following goes on this long to where a lost object was heading
     damping: 0.03
@@ -74,8 +74,15 @@ ibvs_node:
     goto_max_vel: 0.5              # rad/s peak, search/place moves (smooth start and stop)
     goto_max_acc: 0.8              # rad/s^2 peak, lower = softer
     pose_tol: 0.03
-    # J5 must stay near 1.45: only then the camera looks down at the table (with 0 it looks into the room, keys 1 and 2 wait)
-    search_pose: [0.0, 0.0, 1.38, 0.0, 1.45]   # [J1..J5]; recorded with arm_teleop 2026-12-23
+    # Keys 1 and 2: the object is held or hangs in the air in front of the arm (arm on a drone). How far away it is shows
+    # its size in the picture (size in the table below), so it need not lie on a table. AIR=0 ./scripts/ibvs.sh = key 6
+    air: true
+    air_still: 0.02                # m: grasped once it has stayed within 2 cm of one place for still_time
+    air_up: 0.0                    # m: grasp higher (negative = lower). Try: UP=0.01 RIGHT=0.01 ./scripts/ibvs.sh
+    air_reach_speed: 0.10          # m/s peak of the last 11 cm forward
+    search_pose: [0.0, 0.0, 1.38, 0.0, 0.0]    # [J1..J5] keys 1 and 2: the camera looks forward
+    # Key 6, object on the table. J5 must stay near 1.45: only then the camera looks down at the table
+    table_pose: [0.0, 0.0, 1.38, 0.0, 1.45]    # recorded with arm_teleop 2026-12-23
     home_pose: [-0.184, 1.396, 0.873, 0.0, 0.0]   # keys 3 and 4 of start.sh; recorded with arm_teleop 2026-12-30
     place_pose: [-1.339, 0.639, 0.827, 0.0, 1.346]   # recorded with arm_teleop 2026-12-21
     sweep_amplitude: 0.8           # rad, widest base sweep while searching (starts with 0.3)

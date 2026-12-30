@@ -71,11 +71,12 @@ home() {   # home_pose trong ibvs.yaml
 while true; do
   echo
   echo "=== Robot sẵn sàng (ESP32 nối bằng $LINK) ==="
-  echo "  1  Gắp vật (Ctrl+C để dừng)"
-  echo "  2  Chạy thử, kẹp không đóng (Ctrl+C để dừng)"
+  echo "  1  Gắp vật ở trên không, trước mặt tay (Ctrl+C để dừng)"
+  echo "  2  Như phím 1 nhưng kẹp không đóng (Ctrl+C để dừng)"
   echo "  3  Về home"
   echo "  4  Về home rồi tắt"
   echo "  5  Bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng)"
+  echo "  6  Gắp vật nằm trên bàn, camera nhìn xuống (Ctrl+C để dừng)"
   read -r -p "Chọn: " c || exit 0
   case "$c" in
     1) ibvs ;;
@@ -83,5 +84,6 @@ while true; do
     3) home ;;
     4) home; exit 0 ;;
     5) FOLLOW=1 ibvs ;;
+    6) AIR=0 ibvs ;;
   esac
 done

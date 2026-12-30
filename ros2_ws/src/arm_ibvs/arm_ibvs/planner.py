@@ -130,22 +130,29 @@ def plan_twist(chain: Chain, q_end: Dict[str, float], axis_angle: float, limits:
 
 
 def time_path(path: List[Dict[str, float]], joints: Sequence[str], length: float, speed: float,
-              max_vel: float, dt: float = 0.1) -> List[Tuple[float, List[float], List[float]]]:
+              max_vel: float, dt: float = 0.1, even: bool = True) -> List[Tuple[float, List[float], List[float]]]:
     """Smooth timing (starts and ends at rest) of an evenly spaced path:
-    [(time, positions, velocities)]. `speed` = peak tool speed (m/s), `max_vel` = peak joint speed."""
+    [(time, positions, velocities)]. `speed` = peak tool speed (m/s), `max_vel` = peak joint speed.
+    Not `even`: slow only where the joints have to turn far (the last cm of a nearly straight arm), not all the way."""
     p = np.array([[q[j] for j in joints] for q in path])
     n = len(p) - 1
     if n < 1:
         return []
-    slope = np.gradient(p, axis=0) * n                       # d(joint) / d(path fraction)
-    dur = max(0.6, 1.5 * length / speed, 1.5 * float(np.abs(slope).max()) / max_vel)
+    if even:
+        k = np.arange(n + 1) / n                             # fraction of the way at each point
+        slope = np.gradient(p, axis=0) * n                   # d(joint) / d(fraction)
+        dur = max(0.6, 1.5 * length / speed, 1.5 * float(np.abs(slope).max()) / max_vel)
+    else:
+        need = np.maximum(length / n / speed, np.abs(np.diff(p, axis=0)).max(axis=1) / max_vel)     # s per piece
+        k = np.append(0.0, np.cumsum(need) / need.sum())
+        slope = np.gradient(p, k, axis=0)
+        dur = max(0.6, 1.5 * float(need.sum()), 1.5 * float(np.abs(slope).max()) / max_vel)
     out = []
     steps = max(2, int(np.ceil(dur / dt)))
     for i in range(1, steps + 1):
         u = i / steps
         s, ds = 3 * u ** 2 - 2 * u ** 3, 6 * u * (1 - u) / dur
-        k = np.arange(n + 1)
-        pos = [float(np.interp(s * n, k, p[:, c])) for c in range(p.shape[1])]
-        vel = [float(np.interp(s * n, k, slope[:, c]) * ds) for c in range(p.shape[1])]
+        pos = [float(np.interp(s, k, p[:, c])) for c in range(p.shape[1])]
+        vel = [float(np.interp(s, k, slope[:, c]) * ds) for c in range(p.shape[1])]
         out.append((u * dur, pos, vel))
     return out
