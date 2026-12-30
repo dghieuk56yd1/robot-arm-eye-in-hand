@@ -54,7 +54,7 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 
 **Mỗi lần dùng:**
 1. **Đỡ tay robot**, bật nguồn 5 V, cắm camera vào laptop, cắm cáp USB của ESP32 vào laptop (dây) hoặc củ sạc (WiFi).
-2. Đặt vật phía trước robot, ở chỗ camera nhìn thấy khi tay đứng ở tư thế tìm vật (phím 3).
+2. Đặt vật cách tâm đế khoảng **20–28 cm**, phía trước robot.
 3. Chạy:
    ```bash
    ./scripts/start.sh
@@ -65,7 +65,7 @@ Camera cổ tay luôn cắm USB vào laptop, cả khi chạy bằng WiFi.
 |---|---|
 | 1 | gắp vật, lặp lại liên tục (Ctrl+C để dừng) |
 | 2 | chạy thử, kẹp không đóng |
-| 3 | về home, cũng là tư thế tìm vật (`search_pose` trong `ibvs.yaml`) |
+| 3 | về home (`home_pose` trong `ibvs.yaml`) |
 | 4 | về home rồi tắt. Tay vẫn vươn ra trước: đỡ tay rồi mới tắt nguồn 5 V |
 | 5 | bám theo vật cầm trên tay, không gắp (Ctrl+C để dừng) |
 
@@ -123,7 +123,7 @@ File `ros2_ws/src/arm_ibvs/config/ibvs.yaml`:
 | Muốn đổi | Dòng |
 |---|---|
 | Độ cao vật và góc kẹp từng loại | `objects` |
-| Tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `search_pose`, `follow_pose`, `place_pose` |
+| Home (phím 3, 4), tư thế tìm vật, tư thế bám theo (phím 5), chỗ thả | `home_pose`, `search_pose`, `follow_pose`, `place_pose` |
 | Độ cao dừng trên mặt bàn (m) | `min_tool_z` |
 | Dời điểm gắp (m) | `grasp_back` (về phía đế), `grasp_right` |
 | Tốc độ khi căn và bám | `speed` (0.6 = êm hơn), tăng giảm tốc `jog_acc` (nhỏ = êm hơn). Hệ số do mạng chọn (`gain_net`), tắt mạng thì theo bảng luật mờ `speed_rules` |
@@ -190,7 +190,7 @@ Kẹp ở quá gần đế thì giảm `BACK`, quá xa thì tăng. Kẹp lệch 
 | `No data from the ESP32` | **Dây:** cáp USB của ESP32 lỏng hoặc bị rút ra: tắt `start.sh`, cắm lại cáp rồi chạy lại. **WiFi:** ESP32 mất điện hoặc laptop ở xa, có lại thì tay tự chạy tiếp (`The ESP32 is back`). Tự mất dù không ai chạm vào: chạy `./scripts/test_power.sh` để đo nguồn |
 | `ESP32 rebooted (reason 9: BROWNOUT)` | chưa rút jumper 5V–V, hoặc nguồn servo yếu: tắt `start.sh`, chạy `./scripts/test_power.sh` để đo. Chạy bằng WiFi thì cho ESP32 lấy điện từ củ sạc |
 | Bật nguồn 5 V thì kẹp đóng mạnh | cắm điện cho ESP32 thì kẹp tự mở (firmware 7). Nhưng ESP32 vẫn có điện từ trước và lần cuối kẹp đang đóng thì nó giữ góc đó: rút cáp USB của ESP32 cắm lại, rồi mới bật nguồn 5 V |
-| Không thấy vật | bật đèn, để vật vào chỗ camera nhìn thấy ở tư thế tìm vật (phím 3), xem cửa sổ camera có khung đỏ không |
+| Không thấy vật | bật đèn, để vật vào vùng 20–28 cm, xem cửa sổ camera có khung đỏ không |
 | Tay đứng yên ở tư thế tìm vật, không có khung đỏ | bình thường: đang chờ vật. Đặt vật vào giữa hình camera. Muốn đế tự quay qua lại để tìm thì đặt `sweep: true` trong `ibvs.yaml` |
 | Khung đỏ lúc có lúc không, gọi sai tên vật | nhận dạng kém: thêm ánh sáng, quay video vật ở đúng cảnh đó rồi train (mục 4) |
 | Đế đi qua đi lại dù vật nằm yên | đế quay chậm hơn lệnh (firmware ESP32 cũ, sụt áp, servo mòn hoặc đế bị kẹt), máy tưởng vật chạy nên đuổi theo. Tắt `start.sh`, chạy `./scripts/test_base.sh` (2 phút, không cần đồng hồ đo): nó đo đế bằng camera, báo đế yếu, bị kẹt hay sụt áp và ghi số đo vào `ibvs.yaml` để tay không chạy quá sức đế. Sửa nguồn hoặc servo xong thì chạy lại |
